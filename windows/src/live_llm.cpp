@@ -246,7 +246,7 @@ void StreamAnswer(const std::string& apiKey,
         }
 
         if (ok) errMsg.clear();
-        if (!ok && errMsg.empty()) errMsg = "No working LLM API key configured.";
+        if (!ok && errMsg.empty()) errMsg = "Local AI (127.0.0.1:9931) unreachable (err=" + std::to_string(GetLastError()) + ").";
         if (onDone && !g_cancel.load()) onDone(fullReply, errMsg);
     });
 }
