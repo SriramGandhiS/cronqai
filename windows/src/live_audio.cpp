@@ -120,7 +120,8 @@ bool Start(AudioChunkCallback cb) {
         g_callback = std::move(cb);
     }
     g_running.store(true);
-    g_loopbackThread = std::thread([]() { CaptureEndpoint(eRender, AUDCLNT_STREAMFLAGS_LOOPBACK, "Loopback"); });
+    // Stream a single clean 16kHz mono PCM source (Microphone) so two unsynchronized
+    // WASAPI streams never interleave and corrupt the Deepgram WebSocket audio.
     g_micThread = std::thread([]() { CaptureEndpoint(eCapture, 0, "Microphone"); });
     return true;
 }
