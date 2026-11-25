@@ -257,7 +257,7 @@
   post('ready');
 })();
 
-// ---- CRONQ Live UI ----
+// ---- CRONQ Live UI (ParakeetAI Layout) ----
 (() => {
   const sendLive = (type, data) => {
     if (window.chrome && window.chrome.webview) {
@@ -277,13 +277,25 @@
   const dot = document.getElementById('live-dot');
   const badge = document.getElementById('live-badge');
   const timerEl = document.getElementById('live-timer');
-  const transcriptEl = document.getElementById('live-transcript');
-  const answersEl = document.getElementById('live-answers');
+  const tList = document.getElementById('live-transcript-list');
+  const interimEl = document.getElementById('live-interim');
+  const ansView = document.getElementById('live-answer-view');
+  const prevBtn = document.getElementById('live-prev');
+  const nextBtn = document.getElementById('live-next');
+  const copyAnsBtn = document.getElementById('live-copy-ans');
   const inputEl = document.getElementById('live-input');
   const sendBtn = document.getElementById('live-send');
-  let activeAnswerEl = null;
+
+  let qaList = [];
+  let qaIndex = -1;
+  let lastFinalText = '';
   let timerId = null;
   let seconds = 0;
+
+  const nowTime = () => {
+    const d = new Date();
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  };
 
   const updateTimer = () => {
     const m = String(Math.floor(seconds / 60)).padStart(2, '0');
@@ -291,25 +303,58 @@
     if (timerEl) timerEl.textContent = m + ':' + s;
   };
 
+  const renderAnswer = () => {
+    if (!ansView) return;
+    if (qaIndex < 0 || qaIndex >= qaList.length) {
+      ansView.innerHTML = '<div class="pk-empty">AI answers will stream here automatically when a question is detected.</div>';
+      if (prevBtn) prevBtn.disabled = true;
+      if (nextBtn) nextBtn.disabled = true;
+      return;
+    }
+    const item = qaList[qaIndex];
+    ansView.innerHTML = '';
+    const qDiv = document.createElement('div');
+    qDiv.className = 'pk-q';
+    qDiv.textContent = '💬 Question: ' + item.q;
+    const aDiv = document.createElement('div');
+    aDiv.className = 'pk-a';
+    aDiv.textContent = '⭐ Answer: ' + item.a;
+    const mDiv = document.createElement('div');
+    mDiv.className = 'pk-a-meta';
+    mDiv.textContent = 'Answer (' + (qaIndex + 1) + '/' + qaList.length + ') · ' + item.time;
+    ansView.appendChild(qDiv);
+    ansView.appendChild(aDiv);
+    ansView.appendChild(mDiv);
+    ansView.scrollTop = ansView.scrollHeight;
+    if (prevBtn) prevBtn.disabled = qaIndex <= 0;
+    if (nextBtn) nextBtn.disabled = qaIndex >= qaList.length - 1;
+  };
+
   if (startBtn) startBtn.onclick = () => sendLive('live-start');
   if (pauseBtn) pauseBtn.onclick = () => sendLive('live-pause');
   if (stopBtn) stopBtn.onclick = () => sendLive('live-stop');
+  if (prevBtn) prevBtn.onclick = () => { if (qaIndex > 0) { qaIndex--; renderAnswer(); } };
+  if (nextBtn) nextBtn.onclick = () => { if (qaIndex < qaList.length - 1) { qaIndex++; renderAnswer(); } };
+  if (copyAnsBtn) copyAnsBtn.onclick = () => {
+    if (qaIndex >= 0 && qaList[qaIndex] && navigator.clipboard) {
+      navigator.clipboard.writeText(qaList[qaIndex].a);
+    }
+  };
   if (keysBtn && keysPanel) keysBtn.onclick = () => { keysPanel.hidden = !keysPanel.hidden; };
   if (keysSave) keysSave.onclick = () => {
     sendLive('live-save-keys', { deepgram: dgInput ? dgInput.value.trim() : '', gemini: gmInput ? gmInput.value.trim() : '' });
     if (keysPanel) keysPanel.hidden = true;
-    if (transcriptEl) transcriptEl.textContent = 'API keys saved. Click Start to begin.';
   };
   if (answerNowBtn) answerNowBtn.onclick = () => {
-    const txt = (transcriptEl && transcriptEl.textContent || '').trim();
-    if (txt && !txt.startsWith('Click Start') && !txt.startsWith('API keys saved')) {
-      sendLive('live-ask', { text: txt });
-    }
+    const txt = (lastFinalText || (interimEl && interimEl.textContent) || '').trim();
+    if (txt) sendLive('live-ask', { text: txt });
   };
   if (clearBtn) clearBtn.onclick = () => {
     sendLive('live-clear');
-    if (answersEl) answersEl.innerHTML = '';
-    if (transcriptEl) transcriptEl.textContent = 'Cleared.';
+    qaList = []; qaIndex = -1; lastFinalText = '';
+    if (tList) tList.innerHTML = '<div class="pk-empty">Cleared.</div>';
+    if (interimEl) { interimEl.textContent = ''; interimEl.hidden = true; }
+    renderAnswer();
   };
   const submitManual = () => {
     const q = (inputEl && inputEl.value || '').trim();
@@ -325,9 +370,9 @@
       const msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
       if (!msg || !msg.type) return;
       if (msg.type === 'live-state' && badge) {
-        badge.className = 'live-badge ' + msg.state;
         if (dot) dot.className = 'live-dot ' + msg.state;
         badge.textContent = msg.state === 'listening' ? 'Listening' : (msg.state === 'paused' ? 'Paused' : 'Ready');
+        if (timerEl) timerEl.className = 'pk-timer-pill' + (msg.state === 'listening' ? ' active' : '');
         if (startBtn) startBtn.disabled = msg.state === 'listening';
         if (pauseBtn) pauseBtn.disabled = msg.state !== 'listening';
         if (stopBtn) stopBtn.disabled = msg.state === 'idle';
@@ -337,40 +382,39 @@
           clearInterval(timerId); timerId = null;
           if (msg.state === 'idle') { seconds = 0; updateTimer(); }
         }
-      } else if (msg.type === 'live-transcript' && transcriptEl) {
-        transcriptEl.textContent = msg.text;
-      } else if (msg.type === 'live-answer-start' && answersEl) {
-        const card = document.createElement('div');
-        card.className = 'live-card';
-        const head = document.createElement('div');
-        head.className = 'live-card-head';
-        const qEl = document.createElement('div');
-        qEl.className = 'live-card-q';
-        qEl.textContent = msg.question;
-        const copyBtn = document.createElement('button');
-        copyBtn.className = 'live-copy-btn';
-        copyBtn.textContent = 'Copy';
-        const aEl = document.createElement('div');
-        aEl.className = 'live-card-a';
-        copyBtn.onclick = () => navigator.clipboard && navigator.clipboard.writeText(aEl.textContent);
-        head.appendChild(qEl);
-        head.appendChild(copyBtn);
-        card.appendChild(head);
-        card.appendChild(aEl);
-        answersEl.appendChild(card);
-        answersEl.scrollTop = answersEl.scrollHeight;
-        activeAnswerEl = aEl;
-      } else if (msg.type === 'live-answer-delta' && activeAnswerEl) {
-        activeAnswerEl.textContent += msg.delta;
-        if (answersEl) answersEl.scrollTop = answersEl.scrollHeight;
-      } else if (msg.type === 'live-answer-done') {
-        activeAnswerEl = null;
-      } else if (msg.type === 'live-error' && answersEl) {
+      } else if (msg.type === 'live-transcript') {
+        if (msg.final) {
+          lastFinalText = msg.text;
+          if (interimEl) { interimEl.textContent = ''; interimEl.hidden = true; }
+          if (tList) {
+            if (tList.querySelector('.pk-empty')) tList.innerHTML = '';
+            const row = document.createElement('div');
+            row.className = 'pk-t-item';
+            row.textContent = msg.text;
+            const meta = document.createElement('div');
+            meta.className = 'pk-t-meta';
+            meta.textContent = 'Live · ' + nowTime();
+            row.appendChild(meta);
+            tList.appendChild(row);
+            tList.scrollTop = tList.scrollHeight;
+          }
+        } else if (interimEl) {
+          interimEl.textContent = msg.text;
+          interimEl.hidden = !msg.text;
+        }
+      } else if (msg.type === 'live-answer-start') {
+        qaList.push({ q: msg.question, a: '', time: nowTime() });
+        qaIndex = qaList.length - 1;
+        renderAnswer();
+      } else if (msg.type === 'live-answer-delta' && qaIndex >= 0 && qaList[qaIndex]) {
+        qaList[qaIndex].a += msg.delta;
+        renderAnswer();
+      } else if (msg.type === 'live-error' && ansView) {
         const err = document.createElement('div');
-        err.className = 'live-card';
         err.style.color = '#fca5a5';
+        err.style.marginTop = '6px';
         err.textContent = msg.error;
-        answersEl.appendChild(err);
+        ansView.appendChild(err);
       }
     });
   }

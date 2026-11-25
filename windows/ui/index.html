@@ -28,17 +28,18 @@
 <section id="claude" class="page web-page" hidden><div class="content-slot"></div></section>
 <section id="gemini" class="page web-page" hidden><div class="content-slot"></div></section>
 <section id="live" class="live-page" hidden>
-  <div class="live-header">
-    <div class="live-status-wrap">
+  <div class="pk-topbar">
+    <div class="pk-status-pill">
       <span id="live-dot" class="live-dot"></span>
-      <span id="live-badge" class="live-badge idle">Ready</span>
-      <span id="live-timer" class="live-timer">00:00</span>
+      <span id="live-badge" class="pk-status-text">Ready</span>
+      <span id="live-timer" class="pk-timer-pill">00:00</span>
     </div>
-    <div class="live-controls">
-      <button id="live-start" class="live-btn primary" type="button">Start</button>
-      <button id="live-pause" class="live-btn" type="button" disabled>Pause</button>
-      <button id="live-stop" class="live-btn danger" type="button" disabled>Stop</button>
-      <button id="live-keys-btn" class="live-btn" type="button" title="API Keys">⚙</button>
+    <div class="pk-actions">
+      <button id="live-start" class="pk-btn pk-start" type="button">Start</button>
+      <button id="live-pause" class="pk-btn" type="button" disabled>Pause</button>
+      <button id="live-stop" class="pk-btn pk-stop" type="button" disabled>Stop</button>
+      <button id="live-answer-now" class="pk-btn pk-answer" type="button">Answer</button>
+      <button id="live-keys-btn" class="pk-btn" type="button" title="API Keys">⚙</button>
     </div>
   </div>
   <div id="live-keys-panel" class="live-keys-panel" hidden>
@@ -46,14 +47,30 @@
     <input id="live-gm-key" class="live-key-input" type="password" placeholder="Gemini API Key (Flash Streaming)">
     <button id="live-keys-save" class="live-btn primary" type="button">Save Keys</button>
   </div>
-  <div class="live-transcript-wrap">
-    <div id="live-transcript" class="live-transcript">Click Start to capture permitted meeting audio...</div>
-    <div class="live-quick-bar">
-      <button id="live-answer-now" class="live-chip" type="button">⚡ Answer This</button>
-      <button id="live-clear" class="live-chip" type="button">Clear</button>
+  <div class="pk-split">
+    <div class="pk-pane pk-left">
+      <div class="pk-pane-head">
+        <span class="pk-lang">English</span>
+        <button id="live-clear" class="pk-mini-btn" type="button">Clear</button>
+      </div>
+      <div id="live-transcript-list" class="pk-transcript-list">
+        <div class="pk-empty">Click Start and speak or play meeting audio...</div>
+      </div>
+      <div id="live-interim" class="pk-interim" hidden></div>
+    </div>
+    <div class="pk-pane pk-right">
+      <div class="pk-pane-head">
+        <div class="pk-nav-arrows">
+          <button id="live-prev" class="pk-mini-btn" type="button" disabled>←</button>
+          <button id="live-next" class="pk-mini-btn" type="button" disabled>→</button>
+        </div>
+        <button id="live-copy-ans" class="pk-mini-btn" type="button">Copy</button>
+      </div>
+      <div id="live-answer-view" class="pk-answer-view">
+        <div class="pk-empty">AI answers will stream here automatically when a question is detected.</div>
+      </div>
     </div>
   </div>
-  <div id="live-answers" class="live-answers"></div>
   <div class="localai-input-bar">
     <input id="live-input" class="localai-input" type="text" placeholder="Ask follow-up question...">
     <button id="live-send" class="localai-send-btn" type="button">↑</button>
