@@ -191,7 +191,7 @@ void StreamAnswer(const std::string& apiKey,
             errMsg.clear();
             HINTERNET hSes = WinHttpOpen(L"CronqLive/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
             if (hSes) {
-                HINTERNET hCon = WinHttpConnect(hSes, L"127.0.0.1", 8080, 0);
+                HINTERNET hCon = WinHttpConnect(hSes, L"127.0.0.1", 9931, 0);
                 if (hCon) {
                     HINTERNET hReq = WinHttpOpenRequest(hCon, L"POST", L"/v1/chat/completions", nullptr,
                                                         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
