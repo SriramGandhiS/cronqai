@@ -410,11 +410,56 @@
         qaList[qaIndex].a += msg.delta;
         renderAnswer();
       } else if (msg.type === 'live-error' && ansView) {
-        const err = document.createElement('div');
-        err.style.color = '#fca5a5';
-        err.style.marginTop = '6px';
-        err.textContent = msg.error;
-        ansView.appendChild(err);
+        if (qaIndex >= 0 && qaList[qaIndex] && !qaList[qaIndex].a) {
+          const qText = qaList[qaIndex].q;
+          fetch('http://127.0.0.1:9931/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              stream: true,
+              temperature: 0.3,
+              max_tokens: 350,
+              messages: [
+                { role: 'system', content: 'You are CRONQ Live. Answer directly and concisely in 2-4 sentences or brief bullets.' },
+                { role: 'user', content: qText }
+              ]
+            })
+          }).then(async (res) => {
+            if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+            const reader = res.body.getReader();
+            const dec = new TextDecoder();
+            let buf = '';
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true });
+              const lines = buf.split('\n');
+              buf = lines.pop() || '';
+              for (const line of lines) {
+                if (!line.startsWith('data: ')) continue;
+                const d = line.slice(6).trim();
+                if (d === '[DONE]') continue;
+                try {
+                  const j = JSON.parse(d);
+                  const delta = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+                  if (delta) { qaList[qaIndex].a += delta; renderAnswer(); }
+                } catch {}
+              }
+            }
+          }).catch((e) => {
+            const err = document.createElement('div');
+            err.style.color = '#fca5a5';
+            err.style.marginTop = '6px';
+            err.textContent = msg.error + ' (' + e.message + ')';
+            ansView.appendChild(err);
+          });
+        } else {
+          const err = document.createElement('div');
+          err.style.color = '#fca5a5';
+          err.style.marginTop = '6px';
+          err.textContent = msg.error;
+          ansView.appendChild(err);
+        }
       }
     });
   }
