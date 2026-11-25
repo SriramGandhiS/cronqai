@@ -185,6 +185,59 @@ void StreamAnswer(const std::string& apiKey,
                                BuildGroqPayload(history, question), "content", onToken, fullReply, errMsg);
         }
 
+        if (!ok && !g_cancel.load()) {
+            Log("LIVE_LLM", "Cloud LLMs failed (%s); failing over to Local AI (127.0.0.1:8080).", errMsg.c_str());
+            fullReply.clear();
+            errMsg.clear();
+            HINTERNET hSes = WinHttpOpen(L"CronqLive/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+            if (hSes) {
+                HINTERNET hCon = WinHttpConnect(hSes, L"127.0.0.1", 8080, 0);
+                if (hCon) {
+                    HINTERNET hReq = WinHttpOpenRequest(hCon, L"POST", L"/v1/chat/completions", nullptr,
+                                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+                    if (hReq) {
+                        std::string payload = BuildGroqPayload(history, question);
+                        const wchar_t* hdr = L"Content-Type: application/json\r\n";
+                        if (WinHttpSendRequest(hReq, hdr, static_cast<DWORD>(-1L),
+                                               const_cast<char*>(payload.data()),
+                                               static_cast<DWORD>(payload.size()),
+                                               static_cast<DWORD>(payload.size()), 0) &&
+                            WinHttpReceiveResponse(hReq, nullptr)) {
+                            ok = true;
+                            std::string lineBuf;
+                            char chunk[4096];
+                            DWORD avail = 0;
+                            while (!g_cancel.load(std::memory_order_relaxed) &&
+                                   WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                                DWORD toRead = avail < sizeof(chunk) ? avail : sizeof(chunk);
+                                DWORD read = 0;
+                                if (!WinHttpReadData(hReq, chunk, toRead, &read) || read == 0) break;
+                                lineBuf.append(chunk, read);
+                                size_t nl = 0;
+                                while ((nl = lineBuf.find('\n')) != std::string::npos) {
+                                    std::string line = lineBuf.substr(0, nl);
+                                    lineBuf.erase(0, nl + 1);
+                                    if (!line.empty() && line.back() == '\r') line.pop_back();
+                                    if (line.rfind("data: ", 0) == 0) {
+                                        std::string data = line.substr(6);
+                                        if (data == "[DONE]") continue;
+                                        std::string delta = ExtractJsonField(data, "content");
+                                        if (!delta.empty()) {
+                                            fullReply += delta;
+                                            if (onToken) onToken(delta);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        WinHttpCloseHandle(hReq);
+                    }
+                    WinHttpCloseHandle(hCon);
+                }
+                WinHttpCloseHandle(hSes);
+            }
+        }
+
         if (ok) errMsg.clear();
         if (!ok && errMsg.empty()) errMsg = "No working LLM API key configured.";
         if (onDone && !g_cancel.load()) onDone(fullReply, errMsg);
