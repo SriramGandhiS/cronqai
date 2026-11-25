@@ -186,16 +186,23 @@ void StreamAnswer(const std::string& apiKey,
         }
 
         if (!ok && !g_cancel.load()) {
-            Log("LIVE_LLM", "Cloud LLMs failed (%s); failing over to Local AI (127.0.0.1:8080).", errMsg.c_str());
+            Log("LIVE_LLM", "Failing over to Local AI (127.0.0.1:9931).");
             fullReply.clear();
             errMsg.clear();
-            HINTERNET hSes = WinHttpOpen(L"CronqLive/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
-            if (hSes) {
+            HINTERNET hSes = WinHttpOpen(L"CronqLive/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+            if (!hSes) {
+                LogErr("LIVE_LLM", "Local AI WinHttpOpen failed (%lu)", GetLastError());
+            } else {
                 HINTERNET hCon = WinHttpConnect(hSes, L"127.0.0.1", 9931, 0);
-                if (hCon) {
+                if (!hCon) {
+                    LogErr("LIVE_LLM", "Local AI WinHttpConnect failed (%lu)", GetLastError());
+                } else {
                     HINTERNET hReq = WinHttpOpenRequest(hCon, L"POST", L"/v1/chat/completions", nullptr,
                                                         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
-                    if (hReq) {
+                    if (!hReq) {
+                        LogErr("LIVE_LLM", "Local AI WinHttpOpenRequest failed (%lu)", GetLastError());
+                    } else {
                         std::string payload = BuildGroqPayload(history, question);
                         const wchar_t* hdr = L"Content-Type: application/json\r\n";
                         if (WinHttpSendRequest(hReq, hdr, static_cast<DWORD>(-1L),
