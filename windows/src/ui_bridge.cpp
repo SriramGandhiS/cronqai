@@ -196,6 +196,8 @@ void OnMessage(const std::string& text) {
         live_session::ClearHistory();
     else if (type == "live-ask")
         live_session::AskManual(m["text"]);
+    else if (type == "live-save-keys")
+        live_session::SaveKeys(m["deepgram"], m["gemini"]);
     else if (type == "reset")
         overlay::UniversalReset();
     else if (type == "snap")

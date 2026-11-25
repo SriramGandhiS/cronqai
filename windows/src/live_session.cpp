@@ -188,6 +188,15 @@ void AskManual(const std::string& question) {
     TriggerAnswer(question);
 }
 
+void SaveKeys(const std::string& deepgramKey, const std::string& geminiKey) {
+    std::wstring path = config::Path();
+    if (!deepgramKey.empty())
+        WritePrivateProfileStringW(L"Live", L"deepgram_api_key", Widen(deepgramKey).c_str(), path.c_str());
+    if (!geminiKey.empty())
+        WritePrivateProfileStringW(L"Live", L"gemini_api_key", Widen(geminiKey).c_str(), path.c_str());
+    Log("LIVE", "Saved Live API keys to config.ini.");
+}
+
 void ClearHistory() {
     std::lock_guard<std::mutex> lk(g_mu);
     g_history.clear();

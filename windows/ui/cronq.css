@@ -291,3 +291,17 @@ svg[stroke="#737373"], svg[stroke="#e4e4e7"] { stroke:var(--theme-muted); }
 .live-card { background: #18181b; border: 1px solid #27272a; border-radius: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.45; }
 .live-card-q { font-weight: 600; color: #93c5fd; margin-bottom: 4px; font-size: 11px; }
 .live-card-a { color: #f4f4f5; white-space: pre-wrap; }
+
+.live-status-wrap { display: flex; align-items: center; gap: 6px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #52525b; }
+.live-dot.listening { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+.live-dot.paused { background: #f59e0b; }
+.live-timer { font-size: 11px; color: #71717a; font-variant-numeric: tabular-nums; }
+.live-keys-panel { display: flex; flex-direction: column; gap: 6px; background: #121214; border: 1px solid #27272a; border-radius: 8px; padding: 8px; }
+.live-key-input { background: #18181b; border: 1px solid #27272a; border-radius: 6px; color: #fff; font-size: 11px; padding: 5px 8px; }
+.live-transcript-wrap { display: flex; flex-direction: column; gap: 4px; }
+.live-quick-bar { display: flex; gap: 6px; }
+.live-chip { background: #18181b; color: #d4d4d8; border: 1px solid #27272a; border-radius: 999px; padding: 3px 10px; font-size: 11px; }
+.live-chip:hover { background: #27272a; color: #fff; }
+.live-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; margin-bottom: 4px; }
+.live-copy-btn { background: transparent; border: 1px solid #3f3f46; color: #a1a1aa; border-radius: 4px; padding: 1px 6px; font-size: 10px; }

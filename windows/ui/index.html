@@ -29,15 +29,30 @@
 <section id="gemini" class="page web-page" hidden><div class="content-slot"></div></section>
 <section id="live" class="live-page" hidden>
   <div class="live-header">
-    <span id="live-badge" class="live-badge idle">Idle</span>
+    <div class="live-status-wrap">
+      <span id="live-dot" class="live-dot"></span>
+      <span id="live-badge" class="live-badge idle">Ready</span>
+      <span id="live-timer" class="live-timer">00:00</span>
+    </div>
     <div class="live-controls">
       <button id="live-start" class="live-btn primary" type="button">Start</button>
       <button id="live-pause" class="live-btn" type="button" disabled>Pause</button>
       <button id="live-stop" class="live-btn danger" type="button" disabled>Stop</button>
-      <button id="live-clear" class="live-btn" type="button">Clear</button>
+      <button id="live-keys-btn" class="live-btn" type="button" title="API Keys">⚙</button>
     </div>
   </div>
-  <div id="live-transcript" class="live-transcript">Click Start to listen to permitted meeting audio...</div>
+  <div id="live-keys-panel" class="live-keys-panel" hidden>
+    <input id="live-dg-key" class="live-key-input" type="password" placeholder="Deepgram API Key (Streaming STT)">
+    <input id="live-gm-key" class="live-key-input" type="password" placeholder="Gemini API Key (Flash Streaming)">
+    <button id="live-keys-save" class="live-btn primary" type="button">Save Keys</button>
+  </div>
+  <div class="live-transcript-wrap">
+    <div id="live-transcript" class="live-transcript">Click Start to capture permitted meeting audio...</div>
+    <div class="live-quick-bar">
+      <button id="live-answer-now" class="live-chip" type="button">⚡ Answer This</button>
+      <button id="live-clear" class="live-chip" type="button">Clear</button>
+    </div>
+  </div>
   <div id="live-answers" class="live-answers"></div>
   <div class="localai-input-bar">
     <input id="live-input" class="localai-input" type="text" placeholder="Ask follow-up question...">

@@ -259,22 +259,55 @@
 
 // ---- CRONQ Live UI ----
 (() => {
+  const sendLive = (type, data) => {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage(JSON.stringify(Object.assign({ type }, data || {})));
+    }
+  };
   const startBtn = document.getElementById('live-start');
   const pauseBtn = document.getElementById('live-pause');
   const stopBtn = document.getElementById('live-stop');
   const clearBtn = document.getElementById('live-clear');
+  const answerNowBtn = document.getElementById('live-answer-now');
+  const keysBtn = document.getElementById('live-keys-btn');
+  const keysPanel = document.getElementById('live-keys-panel');
+  const keysSave = document.getElementById('live-keys-save');
+  const dgInput = document.getElementById('live-dg-key');
+  const gmInput = document.getElementById('live-gm-key');
+  const dot = document.getElementById('live-dot');
   const badge = document.getElementById('live-badge');
+  const timerEl = document.getElementById('live-timer');
   const transcriptEl = document.getElementById('live-transcript');
   const answersEl = document.getElementById('live-answers');
   const inputEl = document.getElementById('live-input');
   const sendBtn = document.getElementById('live-send');
   let activeAnswerEl = null;
+  let timerId = null;
+  let seconds = 0;
 
-  if (startBtn) startBtn.onclick = () => post('live-start');
-  if (pauseBtn) pauseBtn.onclick = () => post('live-pause');
-  if (stopBtn) stopBtn.onclick = () => post('live-stop');
+  const updateTimer = () => {
+    const m = String(Math.floor(seconds / 60)).padStart(2, '0');
+    const s = String(seconds % 60).padStart(2, '0');
+    if (timerEl) timerEl.textContent = m + ':' + s;
+  };
+
+  if (startBtn) startBtn.onclick = () => sendLive('live-start');
+  if (pauseBtn) pauseBtn.onclick = () => sendLive('live-pause');
+  if (stopBtn) stopBtn.onclick = () => sendLive('live-stop');
+  if (keysBtn && keysPanel) keysBtn.onclick = () => { keysPanel.hidden = !keysPanel.hidden; };
+  if (keysSave) keysSave.onclick = () => {
+    sendLive('live-save-keys', { deepgram: dgInput ? dgInput.value.trim() : '', gemini: gmInput ? gmInput.value.trim() : '' });
+    if (keysPanel) keysPanel.hidden = true;
+    if (transcriptEl) transcriptEl.textContent = 'API keys saved. Click Start to begin.';
+  };
+  if (answerNowBtn) answerNowBtn.onclick = () => {
+    const txt = (transcriptEl && transcriptEl.textContent || '').trim();
+    if (txt && !txt.startsWith('Click Start') && !txt.startsWith('API keys saved')) {
+      sendLive('live-ask', { text: txt });
+    }
+  };
   if (clearBtn) clearBtn.onclick = () => {
-    post('live-clear');
+    sendLive('live-clear');
     if (answersEl) answersEl.innerHTML = '';
     if (transcriptEl) transcriptEl.textContent = 'Cleared.';
   };
@@ -282,7 +315,7 @@
     const q = (inputEl && inputEl.value || '').trim();
     if (!q) return;
     inputEl.value = '';
-    post('live-ask', { text: q });
+    sendLive('live-ask', { text: q });
   };
   if (sendBtn) sendBtn.onclick = submitManual;
   if (inputEl) inputEl.onkeydown = (e) => { if (e.key === 'Enter') submitManual(); };
@@ -293,21 +326,36 @@
       if (!msg || !msg.type) return;
       if (msg.type === 'live-state' && badge) {
         badge.className = 'live-badge ' + msg.state;
-        badge.textContent = msg.state === 'listening' ? 'Listening' : (msg.state === 'paused' ? 'Paused' : 'Idle');
+        if (dot) dot.className = 'live-dot ' + msg.state;
+        badge.textContent = msg.state === 'listening' ? 'Listening' : (msg.state === 'paused' ? 'Paused' : 'Ready');
         if (startBtn) startBtn.disabled = msg.state === 'listening';
         if (pauseBtn) pauseBtn.disabled = msg.state !== 'listening';
         if (stopBtn) stopBtn.disabled = msg.state === 'idle';
+        if (msg.state === 'listening' && !timerId) {
+          timerId = setInterval(() => { seconds++; updateTimer(); }, 1000);
+        } else if (msg.state !== 'listening' && timerId) {
+          clearInterval(timerId); timerId = null;
+          if (msg.state === 'idle') { seconds = 0; updateTimer(); }
+        }
       } else if (msg.type === 'live-transcript' && transcriptEl) {
         transcriptEl.textContent = msg.text;
       } else if (msg.type === 'live-answer-start' && answersEl) {
         const card = document.createElement('div');
         card.className = 'live-card';
+        const head = document.createElement('div');
+        head.className = 'live-card-head';
         const qEl = document.createElement('div');
         qEl.className = 'live-card-q';
         qEl.textContent = msg.question;
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'live-copy-btn';
+        copyBtn.textContent = 'Copy';
         const aEl = document.createElement('div');
         aEl.className = 'live-card-a';
-        card.appendChild(qEl);
+        copyBtn.onclick = () => navigator.clipboard && navigator.clipboard.writeText(aEl.textContent);
+        head.appendChild(qEl);
+        head.appendChild(copyBtn);
+        card.appendChild(head);
         card.appendChild(aEl);
         answersEl.appendChild(card);
         answersEl.scrollTop = answersEl.scrollHeight;
