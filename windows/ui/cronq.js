@@ -283,6 +283,7 @@
   const prevBtn = document.getElementById('live-prev');
   const nextBtn = document.getElementById('live-next');
   const copyAnsBtn = document.getElementById('live-copy-ans');
+  const clearAnsBtn = document.getElementById('live-clear-ans');
   const inputEl = document.getElementById('live-input');
   const sendBtn = document.getElementById('live-send');
 
@@ -335,6 +336,7 @@
   if (stopBtn) stopBtn.onclick = () => sendLive('live-stop');
   if (prevBtn) prevBtn.onclick = () => { if (qaIndex > 0) { qaIndex--; renderAnswer(); } };
   if (nextBtn) nextBtn.onclick = () => { if (qaIndex < qaList.length - 1) { qaIndex++; renderAnswer(); } };
+  if (clearAnsBtn) clearAnsBtn.onclick = () => { sendLive('live-clear'); qaList = []; qaIndex = -1; renderAnswer(); };
   if (copyAnsBtn) copyAnsBtn.onclick = () => {
     if (qaIndex >= 0 && qaList[qaIndex] && navigator.clipboard) {
       navigator.clipboard.writeText(qaList[qaIndex].a);
@@ -450,7 +452,12 @@
             const err = document.createElement('div');
             err.style.color = '#fca5a5';
             err.style.marginTop = '6px';
-            err.textContent = msg.error + ' (' + e.message + ')';
+            err.textContent = msg.error + ' (' + e.message + ') ';
+            const cbtn = document.createElement('button');
+            cbtn.className = 'pk-mini-btn';
+            cbtn.textContent = 'Copy Error';
+            cbtn.onclick = () => navigator.clipboard && navigator.clipboard.writeText(err.textContent);
+            err.appendChild(cbtn);
             ansView.appendChild(err);
           });
         } else {
