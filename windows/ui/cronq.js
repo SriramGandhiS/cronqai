@@ -261,7 +261,7 @@
 (() => {
   const sendLive = (type, data) => {
     if (window.chrome && window.chrome.webview) {
-      window.chrome.webview.postMessage(JSON.stringify(Object.assign({ type }, data || {})));
+      window.chrome.webview.postMessage(Object.assign({ type }, data || {}));
     }
   };
   const startBtn = document.getElementById('live-start');
