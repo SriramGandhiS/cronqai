@@ -64,7 +64,7 @@
       // No `title` tooltips anywhere: they are native windows that screen-capture exclusion cannot hide.
       $('appearance').setAttribute('aria-label', `Appearance: ${name}. Alt+C toggles camouflage; Alt+T switches Light/Dark`);
     }
-    for (const app of ['home','browser','chatgpt','claude','gemini','localai','ghost']) $(app).hidden = app !== state.app;
+    for (const app of ['home','browser','chatgpt','claude','gemini','localai','live','ghost']) $(app).hidden = app !== state.app;
     $('mode').className = `nav-pill ${state.mode === 'exclusive' ? 'pill-excl' : 'pill-mirror'}`;
     $('mode').setAttribute('aria-label', state.mode === 'exclusive' ? 'Exclusive' : 'Mirror');
     $('ghost-pill').className = `nav-pill ${state.ghost ? 'pill-ghost' : 'pill-solid'}`;
@@ -255,4 +255,75 @@
   });
 
   post('ready');
+})();
+
+// ---- CRONQ Live UI ----
+(() => {
+  const startBtn = document.getElementById('live-start');
+  const pauseBtn = document.getElementById('live-pause');
+  const stopBtn = document.getElementById('live-stop');
+  const clearBtn = document.getElementById('live-clear');
+  const badge = document.getElementById('live-badge');
+  const transcriptEl = document.getElementById('live-transcript');
+  const answersEl = document.getElementById('live-answers');
+  const inputEl = document.getElementById('live-input');
+  const sendBtn = document.getElementById('live-send');
+  let activeAnswerEl = null;
+
+  if (startBtn) startBtn.onclick = () => post('live-start');
+  if (pauseBtn) pauseBtn.onclick = () => post('live-pause');
+  if (stopBtn) stopBtn.onclick = () => post('live-stop');
+  if (clearBtn) clearBtn.onclick = () => {
+    post('live-clear');
+    if (answersEl) answersEl.innerHTML = '';
+    if (transcriptEl) transcriptEl.textContent = 'Cleared.';
+  };
+  const submitManual = () => {
+    const q = (inputEl && inputEl.value || '').trim();
+    if (!q) return;
+    inputEl.value = '';
+    post('live-ask', { text: q });
+  };
+  if (sendBtn) sendBtn.onclick = submitManual;
+  if (inputEl) inputEl.onkeydown = (e) => { if (e.key === 'Enter') submitManual(); };
+
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', (ev) => {
+      const msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+      if (!msg || !msg.type) return;
+      if (msg.type === 'live-state' && badge) {
+        badge.className = 'live-badge ' + msg.state;
+        badge.textContent = msg.state === 'listening' ? 'Listening' : (msg.state === 'paused' ? 'Paused' : 'Idle');
+        if (startBtn) startBtn.disabled = msg.state === 'listening';
+        if (pauseBtn) pauseBtn.disabled = msg.state !== 'listening';
+        if (stopBtn) stopBtn.disabled = msg.state === 'idle';
+      } else if (msg.type === 'live-transcript' && transcriptEl) {
+        transcriptEl.textContent = msg.text;
+      } else if (msg.type === 'live-answer-start' && answersEl) {
+        const card = document.createElement('div');
+        card.className = 'live-card';
+        const qEl = document.createElement('div');
+        qEl.className = 'live-card-q';
+        qEl.textContent = msg.question;
+        const aEl = document.createElement('div');
+        aEl.className = 'live-card-a';
+        card.appendChild(qEl);
+        card.appendChild(aEl);
+        answersEl.appendChild(card);
+        answersEl.scrollTop = answersEl.scrollHeight;
+        activeAnswerEl = aEl;
+      } else if (msg.type === 'live-answer-delta' && activeAnswerEl) {
+        activeAnswerEl.textContent += msg.delta;
+        if (answersEl) answersEl.scrollTop = answersEl.scrollHeight;
+      } else if (msg.type === 'live-answer-done') {
+        activeAnswerEl = null;
+      } else if (msg.type === 'live-error' && answersEl) {
+        const err = document.createElement('div');
+        err.className = 'live-card';
+        err.style.color = '#fca5a5';
+        err.textContent = msg.error;
+        answersEl.appendChild(err);
+      }
+    });
+  }
 })();

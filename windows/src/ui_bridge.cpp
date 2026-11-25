@@ -3,6 +3,7 @@
 #include <thread>
 #pragma comment(lib, "winhttp.lib")
 #include "ui_bridge.h"
+#include "live_session.h"
 
 #include <deque>
 #include <locale>
@@ -182,9 +183,19 @@ void OnMessage(const std::string& text) {
         }
 } else if (type == "nav") {
         const auto& app = m["app"];
-        if (app == "home" || app == "browser" || app == "chatgpt" || app == "claude" || app == "gemini" || app == "localai" || app == "ghost") overlay::SwitchApp(app);
+        if (app == "home" || app == "browser" || app == "chatgpt" || app == "claude" || app == "gemini" || app == "localai" || app == "live" || app == "ghost") overlay::SwitchApp(app);
     } else if (type == "back")
         overlay::Back();
+    else if (type == "live-start")
+        live_session::Start();
+    else if (type == "live-pause")
+        live_session::Pause();
+    else if (type == "live-stop")
+        live_session::Stop();
+    else if (type == "live-clear")
+        live_session::ClearHistory();
+    else if (type == "live-ask")
+        live_session::AskManual(m["text"]);
     else if (type == "reset")
         overlay::UniversalReset();
     else if (type == "snap")

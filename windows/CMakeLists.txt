@@ -44,6 +44,10 @@ set(CORE_SOURCES
     src/browser_logic.cpp
     src/jsonlite.cpp
     src/browser.cpp
+    src/live_audio.cpp
+    src/live_stt.cpp
+    src/live_llm.cpp
+    src/live_session.cpp
     src/ui_bridge.cpp
     src/focus_guard.cpp
     src/god_copy.cpp
