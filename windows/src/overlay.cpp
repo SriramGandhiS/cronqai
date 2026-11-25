@@ -1150,6 +1150,7 @@ void SwitchApp(const std::string& name) {
         g_app = "localai";
     } else if (EqNoCase(name, "live")) {
         g_app = "live";
+        SetSize(S(880), S(560));
         SetCompactMode(false);
     } else if (EqNoCase(name, "browser")) {
         g_app = "browser";
