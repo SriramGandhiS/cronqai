@@ -58,17 +58,7 @@ void PushState() {
 }
 
 bool LooksLikeQuestion(const std::string& s) {
-    if (s.size() < 8) return false;
-    if (s.find('?') != std::string::npos) return true;
-    std::string low = s;
-    std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const char* prefixes[] = {"what ", "why ", "how ", "when ", "where ", "who ", "which ",
-                              "can ", "could ", "would ", "should ", "do ", "does ", "did ",
-                              "is ", "are ", "was ", "were ", "explain ", "tell me ", "compare "};
-    for (const char* p : prefixes) {
-        if (low.rfind(p, 0) == 0) return true;
-    }
-    return false;
+    return s.size() >= 10;
 }
 
 void TriggerAnswer(const std::string& question) {

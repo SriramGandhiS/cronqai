@@ -4,7 +4,7 @@
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <atomic>
-#include <cmath>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -13,10 +13,12 @@ namespace live_audio {
 namespace {
 
 std::atomic<bool> g_running{false};
-std::thread g_thread;
+std::thread g_loopbackThread;
+std::thread g_micThread;
+std::mutex g_cbMutex;
 AudioChunkCallback g_callback;
 
-void CaptureLoop() {
+void CaptureEndpoint(EDataFlow flow, DWORD streamFlags, const char* label) {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool comInit = SUCCEEDED(hr);
 
@@ -29,44 +31,28 @@ void CaptureLoop() {
     do {
         hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                               IID_PPV_ARGS(enumerator.ReleaseAndGetAddressOf()));
+        if (FAILED(hr)) break;
+        hr = enumerator->GetDefaultAudioEndpoint(flow, eConsole, device.ReleaseAndGetAddressOf());
         if (FAILED(hr)) {
-            LogErr("LIVE_AUDIO", "MMDeviceEnumerator failed hr=0x%08lX", hr);
-            break;
-        }
-        hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.ReleaseAndGetAddressOf());
-        if (FAILED(hr)) {
-            LogErr("LIVE_AUDIO", "GetDefaultAudioEndpoint failed hr=0x%08lX", hr);
+            LogErr("LIVE_AUDIO", "%s GetDefaultAudioEndpoint failed hr=0x%08lX", label, hr);
             break;
         }
         hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                               reinterpret_cast<void**>(client.ReleaseAndGetAddressOf()));
-        if (FAILED(hr)) {
-            LogErr("LIVE_AUDIO", "Activate IAudioClient failed hr=0x%08lX", hr);
-            break;
-        }
+        if (FAILED(hr)) break;
         hr = client->GetMixFormat(&pwfx);
-        if (FAILED(hr) || !pwfx) {
-            LogErr("LIVE_AUDIO", "GetMixFormat failed hr=0x%08lX", hr);
-            break;
-        }
+        if (FAILED(hr) || !pwfx) break;
 
         const REFERENCE_TIME hnsBuffer = 1000000;  // 100 ms
-        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
-                                hnsBuffer, 0, pwfx, nullptr);
+        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, streamFlags, hnsBuffer, 0, pwfx, nullptr);
         if (FAILED(hr)) {
-            LogErr("LIVE_AUDIO", "IAudioClient::Initialize failed hr=0x%08lX", hr);
+            LogErr("LIVE_AUDIO", "%s Initialize failed hr=0x%08lX", label, hr);
             break;
         }
         hr = client->GetService(IID_PPV_ARGS(capture.ReleaseAndGetAddressOf()));
-        if (FAILED(hr)) {
-            LogErr("LIVE_AUDIO", "GetService IAudioCaptureClient failed hr=0x%08lX", hr);
-            break;
-        }
+        if (FAILED(hr)) break;
         hr = client->Start();
-        if (FAILED(hr)) {
-            LogErr("LIVE_AUDIO", "IAudioClient::Start failed hr=0x%08lX", hr);
-            break;
-        }
+        if (FAILED(hr)) break;
 
         const uint32_t srcRate = pwfx->nSamplesPerSec;
         const uint16_t channels = pwfx->nChannels;
@@ -77,7 +63,7 @@ void CaptureLoop() {
         std::vector<int16_t> outBuf;
         outBuf.reserve(1600);
 
-        Log("LIVE_AUDIO", "WASAPI loopback started (%u Hz, %u ch).", srcRate, channels);
+        Log("LIVE_AUDIO", "%s started (%u Hz, %u ch).", label, srcRate, channels);
 
         while (g_running.load(std::memory_order_relaxed)) {
             Sleep(20);
@@ -89,10 +75,7 @@ void CaptureLoop() {
                 if (FAILED(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
 
                 outBuf.clear();
-                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
-                    const size_t outCount = static_cast<size_t>(frames / step);
-                    outBuf.assign(outCount, 0);
-                } else if (isFloat && data) {
+                if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && isFloat && data) {
                     const float* fdata = reinterpret_cast<const float*>(data);
                     while (phase < static_cast<double>(frames)) {
                         const uint32_t idx = static_cast<uint32_t>(phase);
@@ -110,13 +93,14 @@ void CaptureLoop() {
                 }
                 capture->ReleaseBuffer(frames);
 
-                if (!outBuf.empty() && g_callback) {
-                    g_callback(outBuf.data(), outBuf.size());
+                if (!outBuf.empty()) {
+                    std::lock_guard<std::mutex> lk(g_cbMutex);
+                    if (g_callback) g_callback(outBuf.data(), outBuf.size());
                 }
             }
         }
         client->Stop();
-        Log("LIVE_AUDIO", "WASAPI loopback stopped.");
+        Log("LIVE_AUDIO", "%s stopped.", label);
     } while (false);
 
     if (pwfx) CoTaskMemFree(pwfx);
@@ -131,15 +115,21 @@ void CaptureLoop() {
 
 bool Start(AudioChunkCallback cb) {
     if (g_running.load()) return true;
-    g_callback = std::move(cb);
+    {
+        std::lock_guard<std::mutex> lk(g_cbMutex);
+        g_callback = std::move(cb);
+    }
     g_running.store(true);
-    g_thread = std::thread(CaptureLoop);
+    g_loopbackThread = std::thread([]() { CaptureEndpoint(eRender, AUDCLNT_STREAMFLAGS_LOOPBACK, "Loopback"); });
+    g_micThread = std::thread([]() { CaptureEndpoint(eCapture, 0, "Microphone"); });
     return true;
 }
 
 void Stop() {
     g_running.store(false);
-    if (g_thread.joinable()) g_thread.join();
+    if (g_loopbackThread.joinable()) g_loopbackThread.join();
+    if (g_micThread.joinable()) g_micThread.join();
+    std::lock_guard<std::mutex> lk(g_cbMutex);
     g_callback = nullptr;
 }
 
