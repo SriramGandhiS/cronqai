@@ -284,6 +284,8 @@
   const nextBtn = document.getElementById('live-next');
   const copyAnsBtn = document.getElementById('live-copy-ans');
   const clearAnsBtn = document.getElementById('live-clear-ans');
+  const errBtn = document.getElementById('live-err-btn');
+  let lastLiveError = 'No error recorded yet.';
   const inputEl = document.getElementById('live-input');
   const sendBtn = document.getElementById('live-send');
 
@@ -336,6 +338,12 @@
   if (stopBtn) stopBtn.onclick = () => sendLive('live-stop');
   if (prevBtn) prevBtn.onclick = () => { if (qaIndex > 0) { qaIndex--; renderAnswer(); } };
   if (nextBtn) nextBtn.onclick = () => { if (qaIndex < qaList.length - 1) { qaIndex++; renderAnswer(); } };
+  if (errBtn) errBtn.onclick = () => {
+    if (ansView) {
+      ansView.innerHTML = '<div class="pk-q">Last Error Details (copied):</div><div class="pk-a" style="color:#fca5a5">' + lastLiveError + '</div>';
+    }
+    if (navigator.clipboard) navigator.clipboard.writeText(lastLiveError);
+  };
   if (clearAnsBtn) clearAnsBtn.onclick = () => { sendLive('live-clear'); qaList = []; qaIndex = -1; renderAnswer(); };
   if (copyAnsBtn) copyAnsBtn.onclick = () => {
     if (qaIndex >= 0 && qaList[qaIndex] && navigator.clipboard) {
