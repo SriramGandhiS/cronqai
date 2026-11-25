@@ -20,6 +20,7 @@ namespace {
 struct LiveConfig {
     std::string deepgramApiKey;
     std::string geminiApiKey;
+    std::string groqApiKey;
     std::string liveModel = "gemini-2.5-flash-lite";
     bool liveAutoDetect = true;
 };
@@ -32,6 +33,8 @@ LiveConfig LoadLiveConfig() {
         lc.deepgramApiKey = Narrow(buf);
     if (GetPrivateProfileStringW(L"Live", L"gemini_api_key", L"", buf, 1024, path.c_str()) > 0)
         lc.geminiApiKey = Narrow(buf);
+    if (GetPrivateProfileStringW(L"Live", L"groq_api_key", L"", buf, 1024, path.c_str()) > 0)
+        lc.groqApiKey = Narrow(buf);
     if (GetPrivateProfileStringW(L"Live", L"live_model", L"gemini-2.5-flash-lite", buf, 1024, path.c_str()) > 0)
         lc.liveModel = Narrow(buf);
     lc.liveAutoDetect = GetPrivateProfileIntW(L"Live", L"live_autodetect", 1, path.c_str()) != 0;
@@ -73,7 +76,7 @@ void TriggerAnswer(const std::string& question) {
     PostUiJson("{\"type\":\"live-answer-start\",\"question\":\"" + json::Escape(question) + "\"}");
 
     live_llm::StreamAnswer(
-        cfg.geminiApiKey, cfg.liveModel, histCopy, question,
+        cfg.geminiApiKey, cfg.groqApiKey, cfg.liveModel, histCopy, question,
         [](const std::string& delta) {
             PostUiJson("{\"type\":\"live-answer-delta\",\"delta\":\"" + json::Escape(delta) + "\"}");
         },
