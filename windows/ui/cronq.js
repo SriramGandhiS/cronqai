@@ -484,3 +484,10 @@
   if (cBtn) cBtn.onclick = () => sendApp('launch-cicada');
   if (clBtn) clBtn.onclick = () => sendApp('launch-cicadalive');
 })();
+
+(() => {
+  const pkBtn = document.getElementById('btn-pikabaka');
+  if (pkBtn && window.chrome && window.chrome.webview) {
+    pkBtn.onclick = () => window.chrome.webview.postMessage({ type: 'url', value: 'http://localhost:5180/' });
+  }
+})();
