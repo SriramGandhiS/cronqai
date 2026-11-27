@@ -15,7 +15,7 @@ struct AppConfig {
     std::string monitor = "primary";     // "primary" or a monitor index
     double opacity = 1.0;                // 0.1 .. 1.0
     bool startVisible = false;
-    int appearanceMode = 2;              // 0 dark, 1 light, 2 transparent black text (default), 3 transparent white text
+    int appearanceMode = 0;              // 0 dark (default), 1 light, 2 transparent black text, 3 transparent white text
     KeyMode defaultKeyMode = KeyMode::Mirror;
 
     std::string homeUrl = "https://html5test.com";
