@@ -474,3 +474,13 @@
     });
   }
 })();
+
+(() => {
+  const sendApp = (type) => {
+    if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage({ type });
+  };
+  const cBtn = document.getElementById('btn-cicada');
+  const clBtn = document.getElementById('btn-cicadalive');
+  if (cBtn) cBtn.onclick = () => sendApp('launch-cicada');
+  if (clBtn) clBtn.onclick = () => sendApp('launch-cicadalive');
+})();

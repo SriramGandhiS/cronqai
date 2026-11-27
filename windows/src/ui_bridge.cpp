@@ -198,6 +198,21 @@ void OnMessage(const std::string& text) {
         live_session::AskManual(m["text"]);
     else if (type == "live-save-keys")
         live_session::SaveKeys(m["deepgram"], m["gemini"]);
+    else if (type == "launch-cicada") {
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring dir(exe);
+        dir = dir.substr(0, dir.find_last_of(L"\\/"));
+        ShellExecuteW(nullptr, L"open", (dir + L"\\cicada\\Cicada.exe").c_str(), nullptr,
+                      (dir + L"\\cicada").c_str(), SW_SHOWNORMAL);
+    } else if (type == "launch-cicadalive") {
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring dir(exe);
+        dir = dir.substr(0, dir.find_last_of(L"\\/"));
+        ShellExecuteW(nullptr, L"open", (dir + L"\\cicadalive\\CicadaLive.exe").c_str(), nullptr,
+                      (dir + L"\\cicadalive").c_str(), SW_SHOWNORMAL);
+    }
     else if (type == "reset")
         overlay::UniversalReset();
     else if (type == "snap")
