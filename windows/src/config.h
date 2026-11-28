@@ -29,7 +29,7 @@ struct AppConfig {
         "challenges.cloudflare.com,microsoft.com,microsoftonline.com,live.com,msftauth.net,apple.com,"
         "claude.ai,anthropic.com,gemini.google.com";
 
-    char toggleKey = 'x';
+    char toggleKey = 'c';
     char modeKey = 'm';
     char ghostKey = 'g';
     char snapKey = 'p';

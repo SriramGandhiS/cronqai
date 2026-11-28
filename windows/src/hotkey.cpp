@@ -251,8 +251,9 @@ LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM wp, LPARAM lp) {
     if (down && !wasDown && vk == VK_NUMLOCK) InterlockedXor(&g_numLock, 1);
     const unsigned mods = Modifiers();
     const bool godChord = mods == 3 && !g_physicalDown[VK_RMENU]; // AltGr must remain text input.
-    Id id = godChord && vk == 'C' ? Id::GodCopy : godChord && vk == 'V' ? Id::GodPaste : vk == 'O' ? (mods == 9 ? Id::SnapWgcWindow : Id::SnapWgc) : vk == 'C' ? Id::Camouflage : vk == 'T' ? Id::Tone :
-            vk == VK_LEFT ? Id::DockLeft : vk == VK_RIGHT ? Id::DockRight : Match(vk);
+    Id matched = Match(vk);
+    Id id = godChord && vk == 'C' ? Id::GodCopy : godChord && vk == 'V' ? Id::GodPaste : vk == 'O' ? (mods == 9 ? Id::SnapWgcWindow : Id::SnapWgc) : matched != Id::None ? matched : vk == 'C' ? Id::Camouflage : vk == 'T' ? Id::Tone :
+            vk == VK_LEFT ? Id::DockLeft : vk == VK_RIGHT ? Id::DockRight : Id::None;
     input_logic::Context context;
     if (IsLayoutHotkey(id) && !InterlockedCompareExchange(&g_overlayVisible, 0, 0)) id = Id::None;
     context.hotkey = id != Id::None && (mods == 1 || ((kb->flags & LLKHF_ALTDOWN) && !(mods & 14)));
