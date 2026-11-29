@@ -2,7 +2,7 @@
 
 Short, copy-paste installation guide with multiple variations so anyone can install, run, modify, or rebuild Cronq in minutes.
 
-For architecture, UI elements, hotkeys, the permanent transparent-click fix, and agent/developer debugging docs, see [README.md](./README.md).
+For architecture diagrams, screenshots, UI elements, hotkeys, and features see [README.md](./README.md). For agent lessons & bug-fix invariants see [AGENT.md](./AGENT.md).
 
 ---
 
