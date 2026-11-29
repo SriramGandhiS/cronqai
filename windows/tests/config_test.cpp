@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
     {
         AppConfig d;
         CHECK(d.hideFromCapture);
+        CHECK(d.appearanceMode == 0);
         AppConfig old;
         config::ParseInto("[General]\nwidth = 360\n", &old);
         CHECK(old.hideFromCapture);

@@ -53,6 +53,7 @@ if(!window.__cronqApplyAppearance){
       [data-testid*="avatar"],[data-testid="thread-bottom-disclaimer"],[data-testid="chatgpt-logo"],svg[aria-label="ChatGPT"],
       article button,article [role="group"],.avatar {display:none!important}
       html,body,body :where(div,section,article,main,form,header,footer,nav,aside,textarea,[contenteditable]){background:transparent!important;border-color:transparent!important;box-shadow:none!important;border-radius:0!important}
+      textarea,[contenteditable]{border:1px solid ${p.border}!important;border-radius:12px!important}
       body,body :where(p,span,li,div,textarea,[contenteditable],h1,h2,h3,h4,pre,code,button,a){color:${p.text}!important}
       main{padding-top:0!important}
       textarea:focus-visible,[contenteditable]:focus-visible{outline:none!important}

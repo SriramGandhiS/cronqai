@@ -14,6 +14,7 @@
 #include "snap.h"
 #include "theme.h"
 
+#include <dwmapi.h>
 #include <wtsapi32.h>
 #include <shobjidl.h>
 #include "com_support.h"
@@ -153,9 +154,13 @@ void CalcPosition(int* outX, int* outY) {
 
 void UpdateRegion() {
     if (!g_hwnd) return;
+    if (theme::IsCamouflage()) {
+        SetWindowRgn(g_hwnd, nullptr, TRUE);
+        return;
+    }
     RECT rc;
     GetClientRect(g_hwnd, &rc);
-    int r = theme::IsCamouflage() ? 0 : S(kCornerRadius);
+    int r = S(kCornerRadius);
     HRGN rgn = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1, r * 2, r * 2);
     SetWindowRgn(g_hwnd, rgn, TRUE);  // the window owns rgn from here on
 }
@@ -173,10 +178,34 @@ void ApplyAlpha() {
     int a = (int)(g_opacity * 255.0 + 0.5);
     if (a < 1) a = 1;
     if (a > 255) a = 255;
-    // The minimal Light canvas is keyed out; opacity still applies to its text.
-    auto bg=theme::Get().background;
-    SetLayeredWindowAttributes(g_hwnd, RGB(bg.r,bg.g,bg.b), (BYTE)a,
-                               LWA_ALPHA | (theme::IsCamouflage() ? LWA_COLORKEY : 0));
+
+    const bool camo = theme::IsCamouflage();
+    const LONG_PTR ex = GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE);
+    const bool ghost = (ex & WS_EX_TRANSPARENT) != 0;
+
+    if (camo && !ghost) {
+        // DWM per-pixel alpha keeps transparent areas clickable (unlike LWA_COLORKEY).
+        if (ex & WS_EX_LAYERED) {
+            SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, ex & ~(LONG_PTR)WS_EX_LAYERED);
+            SetWindowPos(g_hwnd, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        MARGINS mar = {-1, -1, -1, -1};
+        const HRESULT hr = DwmExtendFrameIntoClientArea(g_hwnd, &mar);
+        if (FAILED(hr)) LogErr("WINDOW", "DwmExtendFrameIntoClientArea failed (0x%08lX)", hr);
+        return;
+    }
+
+    MARGINS mar = {0, 0, 0, 0};
+    DwmExtendFrameIntoClientArea(g_hwnd, &mar);
+    if (!(ex & WS_EX_LAYERED)) {
+        SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        SetWindowPos(g_hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    auto bg = theme::Get().background;
+    SetLayeredWindowAttributes(g_hwnd, RGB(bg.r, bg.g, bg.b), (BYTE)a,
+                               LWA_ALPHA | ((camo && ghost) ? LWA_COLORKEY : 0));
 }
 
 void MoveTo(int x, int y) {
@@ -354,9 +383,16 @@ void DrawPill(HDC dc, HFONT font, const RECT& r, const wchar_t* label, COLORREF 
 
 void Paint(HDC wndDc) {
     if (theme::IsCamouflage()) {
-        RECT rc; GetClientRect(g_hwnd,&rc);
-        auto bg=theme::Get().background;
-        HBRUSH key=CreateSolidBrush(RGB(bg.r,bg.g,bg.b)); FillRect(wndDc,&rc,key); DeleteObject(key);
+        RECT rc; GetClientRect(g_hwnd, &rc);
+        if (input::GetGhostMode() == input::GhostMode::On) {
+            auto bg = theme::Get().background;
+            HBRUSH key = CreateSolidBrush(RGB(bg.r, bg.g, bg.b));
+            FillRect(wndDc, &rc, key);
+            DeleteObject(key);
+        } else {
+            // Clear to 0x00000000 (alpha=0) for DWM per-pixel glass transparency.
+            FillRect(wndDc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        }
         return;
     }
     if (browser::IsUiVisible()) return;
@@ -947,6 +983,7 @@ void Show() {
     if (!g_maximized && !g_userMoved) CalcPosition(&g_x, &g_y);
     else KeepOnScreen();
     SetWindowPos(g_hwnd, HWND_TOPMOST, g_x, g_y, g_w, g_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ApplyAlpha();
     EnsureTaskbarTabRemoved(g_hwnd);
     g_visible = true;
     hotkey::SetOverlayVisible(true);
@@ -1114,6 +1151,7 @@ void SetGhost(bool ghost) {
     SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, ex);
     SetWindowPos(g_hwnd, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    ApplyAlpha();
     browser::SetGhost(ghost);
     Log("WINDOW", ghost ? "Overlay is click-through (GHOST)." : "Overlay is SOLID.");
     QueueDraw();
@@ -1197,6 +1235,7 @@ void UniversalReset() {
     // DECISION: owner confirmed Linux overlay_universal_reset behavior (Home + Mirror/Solid).
     input::SetKeyMode(KeyMode::Mirror);
     input::SetGhostMode(input::GhostMode::Off);
+    theme::SetMode(0);
     g_userMoved = false;
     browser::UniversalReset();
     ui::PostToUi("{\"type\":\"reset-editor\"}");

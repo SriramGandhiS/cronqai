@@ -47,18 +47,18 @@ int main(int argc, char**) {
             check("UI background applied",Eval(kUi,L"getComputedStyle(document.body).backgroundColor")== (mode>=2 ? std::string("\"rgba(0, 0, 0, 0)\"") : "\"rgb("+std::to_string(c.r)+", "+std::to_string(c.g)+", "+std::to_string(c.b)+")\""));
             ComPtr<ICoreWebView2Controller2> controller2;g.views[kChat].controller.As(&controller2);
             COREWEBVIEW2_COLOR background{};controller2->get_DefaultBackgroundColor(&background);
-            check("WebView canvas matches native transparency key",background.A==(mode>=2?0:255)&&background.R==c.r&&background.G==c.g&&background.B==c.b);
-            DWORD flags=0;COLORREF key=0;BYTE alpha=0;GetLayeredWindowAttributes(overlay::Hwnd(),&key,&alpha,&flags);
-            check("native transparency follows mode",bool(flags&LWA_COLORKEY)==(mode>=2));
+            check("WebView canvas matches mode transparency",background.A==(mode>=2?0:255)&&(mode>=2?(background.R==0&&background.G==0&&background.B==0):(background.R==c.r&&background.G==c.g&&background.B==c.b)));
+            const bool isLayered=(GetWindowLongPtrW(overlay::Hwnd(),GWL_EXSTYLE)&WS_EX_LAYERED)!=0;
+            check("native DWM transparency disables LWA_COLORKEY click-through",isLayered==(mode<2));
             check("ChatGPT theme class applied",Wait([&]{return Eval(kChat,light?L"document.documentElement.classList.contains('light')":L"document.documentElement.classList.contains('dark')")=="true";}));
             check("site receives preferred color scheme",Eval(kChat,light?L"matchMedia('(prefers-color-scheme: light)').matches":L"matchMedia('(prefers-color-scheme: dark)').matches")=="true");
             check("ChatGPT palette applied",Eval(kChat,L"getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim()") == "\""+theme_logic::Hex(theme::Get().background)+"\"");
-            check("Cronq controls hidden only in camouflage",Eval(kUi,L"getComputedStyle(document.querySelector('.status-bar')).display==='none'") == (mode>=2 ? "true" : "false"));
+            check("Cronq controls stay visible and clickable in camouflage",Eval(kUi,L"getComputedStyle(document.querySelector('.status-bar')).display!=='none'&&getComputedStyle(document.querySelector('.bottom-nav')).display!=='none'")=="true");
             check("ChatGPT controls hidden only in camouflage",Eval(kChat,L"getComputedStyle(document.querySelector('header')).display==='none'&&getComputedStyle(document.querySelector('aside')).display==='none'&&getComputedStyle(document.querySelector('article button')).display==='none'") == (mode>=2 ? "true" : "false"));
             check("essential ChatGPT text and composer stay visible",Eval(kChat,L"getComputedStyle(document.querySelector('article p')).display!=='none'&&getComputedStyle(document.querySelector('textarea')).display!=='none'&&getComputedStyle(document.querySelector('[data-testid=send-button]')).display!=='none'")=="true");
             if(mode>=2){
-                check("camouflage is borderless",Eval(kUi,L"getComputedStyle(document.querySelector('.phone-root')).borderTopWidth")=="\"0px\"");
-                check("home shows icons only",Eval(kUi,L"getComputedStyle(document.querySelector('.app-label')).display==='none'&&getComputedStyle(document.querySelector('.home-search-bar')).display==='none'")=="true");
+                check("camouflage keeps subtle border and visible labels",Eval(kUi,L"getComputedStyle(document.querySelector('.app-label')).display!=='none'&&getComputedStyle(document.querySelector('.home-search-bar')).display!=='none'")=="true");
+
                 check("ChatGPT background is transparent",Eval(kChat,L"getComputedStyle(document.body).backgroundColor")=="\"rgba(0, 0, 0, 0)\"");
                 check("page wrapper backgrounds removed",Eval(kChat,L"getComputedStyle(document.getElementById('root')).backgroundImage")=="\"none\"");
                 check("camouflage text color follows Light/Dark",Eval(kChat,L"getComputedStyle(document.querySelector('article p')).color")== (mode==2 ? "\"rgb(0, 0, 0)\"" : "\"rgb(255, 255, 255)\""));
@@ -73,7 +73,9 @@ int main(int argc, char**) {
         Eval(kChat,L"window.__cronqBeforeReload=true");
         g.views[kChat].core->Reload();
         check("ChatGPT navigation preserves camouflage",Wait([]{return Eval(kChat,L"typeof window.__cronqBeforeReload==='undefined'&&document.title==='Theme fixture'&&!!document.getElementById('cronq-appearance')")=="true";}));
-        Eval(kUi,L"document.getElementById('appearance').click()"); // Camo -> Dark via the actual native bridge.
+        Eval(kUi,L"document.getElementById('appearance').click()"); // Camo Light (2) -> Camo Dark (3)
+        check("appearance button reaches host (2->3)",Wait([&]{return theme::Mode()==3;}));
+        Eval(kUi,L"document.getElementById('appearance').click()"); // Camo Dark (3) -> Dark (0)
         check("appearance button reaches host",Wait([]{return theme::Mode()==0;}));
         // Test actual desktop composition, not just CSS or controller flags.
         overlay::SwitchApp("chatgpt");
@@ -83,6 +85,10 @@ int main(int argc, char**) {
         WNDCLASSW wc{};wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"CronqThemeUnderlay";wc.lpfnWndProc=UnderlayProc;RegisterClassW(&wc);
         HWND underlay=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE,wc.lpszClassName,L"Transparency fixture",WS_POPUP|WS_VISIBLE,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,nullptr,nullptr,wc.hInstance,nullptr);
         SetWindowPos(overlay::Hwnd(),HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+        Wait([]{return false;},250);
+        POINT clickPt{bounds.left+40,bounds.bottom-40};
+        HWND hit=WindowFromPoint(clickPt);
+        check("transparent overlay receives clicks instead of falling through",hit&&GetAncestor(hit,GA_ROOT)==overlay::Hwnd());
         auto screenPixel=[&]{auto dc=GetDC(nullptr);auto c=GetPixel(dc,bounds.left+40,bounds.bottom-40);ReleaseDC(nullptr,dc);return c;};
         check("background window visible through ChatGPT",Wait([&]{return screenPixel()==g_underlayColor;},3000));
         auto dc=GetDC(nullptr);int textPixels=0;

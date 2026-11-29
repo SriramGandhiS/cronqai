@@ -119,7 +119,7 @@ const char* Describe(Id id) {
         case Id::GodPaste:
             return "Ctrl+Alt+V -> Send retained text";
         case Id::Camouflage:
-            return "Alt+C -> Toggle camouflage";
+            return "Toggle camouflage";
         case Id::Tone:
             return "Alt+T -> Toggle Light/Dark";
         case Id::DockLeft:
@@ -147,6 +147,13 @@ DWORD VkFromChar(char c) {
     SHORT r = VkKeyScanW((wchar_t)(unsigned char)c);
     if (r == -1) return 0;
     return (DWORD)(r & 0xFF);
+}
+
+bool ToggleUsesC() {
+    EnterCriticalSection(&g_vkCs);
+    bool usesC = (g_vk[(int)Id::Toggle] == 'C');
+    LeaveCriticalSection(&g_vkCs);
+    return usesC;
 }
 
 Id Match(DWORD vk) {
@@ -251,13 +258,18 @@ LRESULT CALLBACK LowLevelKeyboardProc(int code, WPARAM wp, LPARAM lp) {
     if (down && !wasDown && vk == VK_NUMLOCK) InterlockedXor(&g_numLock, 1);
     const unsigned mods = Modifiers();
     const bool godChord = mods == 3 && !g_physicalDown[VK_RMENU]; // AltGr must remain text input.
+    const bool toggleUsesC = ToggleUsesC();
     Id matched = Match(vk);
-    Id id = godChord && vk == 'C' ? Id::GodCopy : godChord && vk == 'V' ? Id::GodPaste : vk == 'O' ? (mods == 9 ? Id::SnapWgcWindow : Id::SnapWgc) : (mods == 8 && vk == 'C') ? Id::Toggle : matched != Id::None ? matched : vk == 'C' ? Id::Camouflage : vk == 'T' ? Id::Tone :
-            vk == VK_LEFT ? Id::DockLeft : vk == VK_RIGHT ? Id::DockRight : Id::None;
+    const bool altShiftC = (mods == 9 && vk == 'C');
+    const bool shiftOnlyC = (mods == 8 && vk == 'C');
+    const bool fallbackCamo = (matched == Id::None) && (vk == 'C' || (vk == 'X' && toggleUsesC));
+    Id id = godChord && vk == 'C' ? Id::GodCopy : godChord && vk == 'V' ? Id::GodPaste : vk == 'O' ? (mods == 9 ? Id::SnapWgcWindow : Id::SnapWgc) : altShiftC ? Id::Camouflage : shiftOnlyC ? Id::Toggle : matched != Id::None ? matched : fallbackCamo ? Id::Camouflage : vk == 'T' ? Id::Tone : vk == VK_LEFT ? Id::DockLeft : vk == VK_RIGHT ? Id::DockRight : Id::None;
+
+
     input_logic::Context context;
     if (IsLayoutHotkey(id) && !InterlockedCompareExchange(&g_overlayVisible, 0, 0)) id = Id::None;
     context.hotkey = id != Id::None && (mods == 1 || ((kb->flags & LLKHF_ALTDOWN) && !(mods & 14)));
-    if (id == Id::SnapWgcWindow) context.hotkey = mods == 9;
+    if (id == Id::SnapWgcWindow || (id == Id::Camouflage && mods == 9)) context.hotkey = mods == 9;
     if (id == Id::Toggle && mods == 8) context.hotkey = true;  // Alt+Shift only; never Ctrl/Win
     if (id == Id::GodCopy || id == Id::GodPaste) context.hotkey = godChord;
     const bool locked = InterlockedCompareExchange(&g_locked, 0, 0) != 0;
@@ -467,7 +479,7 @@ void ReloadKeys() {
     LeaveCriticalSection(&g_vkCs);
 
     Log("HOTKEY",
-        "Hotkeys: Alt+%c toggle, Alt+%c ghost, Alt+A/S opacity, Alt+F fullscreen, Alt+D default size, "
+        "Hotkeys: Alt+%c/Shift+C toggle, Alt+X/Alt+Shift+C camouflage, Alt+T tone, Alt+%c ghost, Alt+A/S opacity, Alt+F fullscreen, Alt+D default size, "
         "Alt+%c snap, Alt+O WGC monitor, Alt+Shift+O WGC window, Alt+%c mode, Alt+%c ghost writer; Ctrl+Left Alt+C/V selected-text copy/paste.",
         (char)toupper(cfg.toggleKey), (char)toupper(cfg.ghostKey), (char)toupper(cfg.snapKey),
         (char)toupper(cfg.modeKey), (char)toupper(cfg.ghostWriterKey));

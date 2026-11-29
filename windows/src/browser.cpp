@@ -428,6 +428,7 @@ bool ConfigureView(int i) {
 LRESULT CALLBACK ViewHostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     if (msg==WM_ERASEBKGND) {
         RECT r; GetClientRect(hwnd,&r);
+        if (theme::IsCamouflage()) { FillRect(reinterpret_cast<HDC>(wp), &r, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))); return 1; }
         auto bg=theme::Get().background;
         HBRUSH brush=CreateSolidBrush(RGB(bg.r,bg.g,bg.b));
         FillRect(reinterpret_cast<HDC>(wp),&r,brush);DeleteObject(brush);return 1;
@@ -562,7 +563,7 @@ void RefreshAppearance() {
         ComPtr<ICoreWebView2Controller2> background;
         auto bg=p.background;
         if (SUCCEEDED(v.controller.As(&background)))
-            background->put_DefaultBackgroundColor({static_cast<BYTE>(theme::IsCamouflage() ? 0 : 255),static_cast<BYTE>(bg.r),static_cast<BYTE>(bg.g),static_cast<BYTE>(bg.b)});
+            background->put_DefaultBackgroundColor(theme::IsCamouflage() ? COREWEBVIEW2_COLOR{0, 0, 0, 0} : COREWEBVIEW2_COLOR{255, static_cast<BYTE>(bg.r), static_cast<BYTE>(bg.g), static_cast<BYTE>(bg.b)});
         InvalidateRect(v.host,nullptr,TRUE);
         ComPtr<ICoreWebView2_13> core13;
         ComPtr<ICoreWebView2Profile> profile;

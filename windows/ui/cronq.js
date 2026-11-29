@@ -45,7 +45,7 @@
       if (!target) return;
       const r = target.getBoundingClientRect(), d = window.devicePixelRatio;
       // DECISION: reserve the toast row while visible; windowed content otherwise covers HTML.
-      const bottom = state.appearance < 2 && $('toast').classList.contains('visible') ? Math.min(r.bottom, $('toast').getBoundingClientRect().top - 6) : r.bottom;
+      const bottom = $('toast').classList.contains('visible') ? Math.min(r.bottom, $('toast').getBoundingClientRect().top - 6) : r.bottom;
       post('slot', {app: state.app, popup: state.popup, x: Math.round(r.x*d), y: Math.round(r.y*d), w: Math.round(r.width*d), h: Math.max(0,Math.round((bottom-r.top)*d))});
     });
   }
@@ -59,10 +59,11 @@
       for (const key of ['background','surface','raised','text','muted','border']) {
         root.style.setProperty(`--theme-${key}`, state.palette[key]);
       }
-      const name = ['Dark','Light','Camo Light','Camo Dark'][state.appearance] || 'Camo Light';
+      root.style.opacity = state.appearance >= 2 && state.opacity != null ? String(state.opacity) : '';
+      const name = ['Dark','Light','Camo Light','Camo Dark'][state.appearance] || 'Dark';
       $('appearance').textContent = name;
       // No `title` tooltips anywhere: they are native windows that screen-capture exclusion cannot hide.
-      $('appearance').setAttribute('aria-label', `Appearance: ${name}. Alt+C toggles camouflage; Alt+T switches Light/Dark`);
+      $('appearance').setAttribute('aria-label', `Appearance: ${name}. Alt+X or Alt+Shift+C toggles transparent mode; Alt+T switches text color`);
     }
     for (const app of ['home','browser','chatgpt','claude','gemini','localai','live','ghost']) $(app).hidden = app !== state.app;
     $('mode').className = `nav-pill ${state.mode === 'exclusive' ? 'pill-excl' : 'pill-mirror'}`;
@@ -123,7 +124,7 @@
     b.setAttribute('aria-label', b.textContent.trim());
     b.addEventListener('click', () => post('nav', {app: b.dataset.app}));
   }
-  $('appearance').addEventListener('click', () => post('appearance', {mode: ((state.appearance || 0) + 1) % 3}));
+  $('appearance').addEventListener('click', () => post('appearance', {mode: ((state.appearance || 0) + 1) % 4}));
   for (const b of document.querySelectorAll('[data-action]')) b.addEventListener('click', () => post(b.dataset.action));
   for (const b of document.querySelectorAll('[data-pill]')) b.addEventListener('click', () => post('pill', {which: b.dataset.pill}));
   for (const b of document.querySelectorAll('[data-window]')) b.addEventListener('click', () => post('window', {action: b.dataset.window}));

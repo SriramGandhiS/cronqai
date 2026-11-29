@@ -242,21 +242,22 @@ svg[stroke="#737373"], svg[stroke="#e4e4e7"] { stroke:var(--theme-muted); }
 [data-app="chatgpt"] svg path { fill:var(--theme-text); }
 [data-app="ghost"] svg g { stroke:var(--theme-text); }
 
-/* Camouflage is a content view. Alt+C always restores the normal controls. */
-:root[data-appearance="2"] .phone-root { border:0; border-radius:0; }
-:root[data-appearance="2"] :is(.status-bar,.bottom-nav,.header-box,.popup-modal-bar,
-.home-search-bar,.home-section-title,.app-label,.toast-box) { display:none!important; }
-:root[data-appearance="2"] .content-slot { margin:0; }
-:root[data-appearance="2"] :is(.popup-modal-layer,.home-page,.ghost-page) { border:0; border-radius:0; }
-:root[data-appearance="2"] .home-page { padding:0; justify-content:center; }
-:root[data-appearance="2"] .app-button { padding:10px 6px; border:0; background:transparent; }
-:root[data-appearance="2"] .app-button svg > rect { fill:none; stroke:none; }
-:root[data-appearance="2"] .resize-grip::after { display:none; }
-:root[data-appearance="2"], :root[data-appearance="2"] body,
-:root[data-appearance="2"] :is(.phone-root,.home-page,.web-page,.popup-modal-layer,.ghost-page,.ghost-scroll,.editor-frame),
-:root[data-appearance="2"] .ghost-page :is(textarea,button,.mode-btn,.eta) { background:transparent!important; }
-:root[data-appearance="2"] .ghost-page :is(.editor-frame,textarea,button,.mode-btn,.eta) { border-color:transparent!important; box-shadow:none!important; }
-:root[data-appearance="2"] .ghost-page .start-typing { color:var(--theme-text)!important; }
+/* Transparent mode keeps controls visible and clickable with transparent backgrounds. */
+:root[data-appearance="2"] .phone-root { border-color: rgba(128,128,128,0.25); }
+/* keep status-bar, bottom-nav, header-box, app-label, toast-box visible & clickable */
+:root[data-appearance="2"] :is(.home-search-bar,.url-bar-container,.localai-input-bar,.local-msg-user,.local-msg-assistant,.pk-topbar,.pk-pane,.pk-pane-head,.pk-btn,.pk-mini-btn,.app-button,.appearance-button,.ghost-page :is(.editor-frame,textarea,button,.mode-btn,.eta)) { background:rgba(128,128,128,0.08)!important; border-color:rgba(128,128,128,0.28)!important; box-shadow:none!important; }
+:root[data-appearance="2"], :root[data-appearance="2"] body, :root[data-appearance="2"] :is(.phone-root,.status-bar,.header-box,.home-page,.bottom-nav,.web-page,.popup-modal-layer,.popup-modal-bar,.ghost-page,.ghost-scroll,.localai-page,.live-page,.pk-interim) { background:transparent!important; }
+:root[data-appearance="2"] .app-button svg > rect { fill:rgba(128,128,128,0.08); stroke:rgba(128,128,128,0.28); }
+:root[data-appearance="2"] :is(.localai-title,.local-msg,.localai-input,.pk-status-text,.pk-lang,.pk-t-item,.pk-q,.pk-a,.pk-btn,.pk-mini-btn,.ghost-page .start-typing) { color:var(--theme-text)!important; }
+:root[data-appearance="2"] :is(.status-bar,.header-box,.bottom-nav,.popup-modal-bar,.localai-header) { border-color:rgba(128,128,128,0.22)!important; }
+:root[data-appearance="2"] .app-button:hover { background:rgba(128,128,128,0.18)!important; }
+:root[data-appearance="2"] .ghost-page .mode-btn[aria-checked=true], :root[data-appearance="2"] .nav-button.nav-selected { background:rgba(128,128,128,0.22)!important; border-color:var(--theme-text)!important; }
+
+
+
+
+
+
 
 
 /* Local AI Page Styling */
