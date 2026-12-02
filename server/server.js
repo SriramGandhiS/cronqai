@@ -106,6 +106,27 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
   const url = new URL(req.url, `http://${req.headers.host}`);
 
+  if (req.method === 'GET' && url.pathname === '/admin') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>SRIRAMGANDHI'S TOOLKIT — Admin</title>
+<style>body{font-family:system-ui,sans-serif;background:#09090b;color:#f4f4f5;max-width:520px;margin:40px auto;padding:16px}
+.card{background:#18181b;border:1px solid #27272a;border-radius:12px;padding:16px;margin-bottom:14px}
+input,button{width:100%;box-sizing:border-box;padding:9px;margin:6px 0;border-radius:8px;border:1px solid #3f3f46;background:#09090b;color:#fff}
+button{background:#2563eb;border:none;font-weight:600;cursor:pointer}button.danger{background:#dc2626}</style></head>
+<body><h2>SRIRAMGANDHI'S TOOLKIT — Admin</h2>
+<div class="card"><input id="key" type="password" placeholder="ADMIN_KEY"><button onclick="loadStatus()">Refresh Status</button><pre id="status"></pre></div>
+<div class="card"><h3>Create / Update User</h3><input id="u" placeholder="Username"><input id="p" placeholder="Password"><input id="exp" placeholder="Expires ISO (e.g. 2026-12-31T23:59:59Z)"><button onclick="saveUser()">Save User</button></div>
+<div class="card"><h3>Global Controls</h3><button class="danger" onclick="setKill(true)">KILL ALL (LOCK EVERYONE)</button><button onclick="setKill(false)">UNLOCK ALL</button>
+<input id="mv" placeholder="Min Version (e.g. 1.4.2)"><button onclick="setMinVer()">Set Min Version</button></div>
+<script>
+const h=()=>({'Content-Type':'application/json','X-Admin-Key':document.getElementById('key').value});
+async function loadStatus(){const r=await fetch('/admin/status',{headers:h()});document.getElementById('status').textContent=await r.text();}
+async function saveUser(){const r=await fetch('/admin/users',{method:'POST',headers:h(),body:JSON.stringify({username:u.value,password:p.value,expiresAt:exp.value||null})});alert(await r.text());loadStatus();}
+async function setKill(v){const r=await fetch('/admin/kill-all',{method:'POST',headers:h(),body:JSON.stringify({killAll:v})});alert(await r.text());loadStatus();}
+async function setMinVer(){const r=await fetch('/admin/min-version',{method:'POST',headers:h(),body:JSON.stringify({minVersion:mv.value})});alert(await r.text());loadStatus();}
+</script></body></html>`);
+  }
+
   try {
     if (req.method === 'POST' && url.pathname === '/auth/login') {
       const { username, password, version } = await readJson(req);
