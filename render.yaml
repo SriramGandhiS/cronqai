@@ -11,3 +11,7 @@ services:
         generateValue: true
       - key: TOKEN_SECRET
         generateValue: true
+      - key: FIREBASE_URL
+        value: https://toolkit-33e2b-default-rtdb.asia-southeast1.firebasedatabase.app
+      - key: FIREBASE_SECRET
+        sync: false
