@@ -132,62 +132,76 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>SRIRAMGANDHI'S TOOLKIT — Admin</title>
 <style>
-body{font-family:system-ui,sans-serif;background:#09090b;color:#f4f4f5;max-width:760px;margin:28px auto;padding:16px}
-.card{background:#18181b;border:1px solid #27272a;border-radius:12px;padding:16px;margin-bottom:14px}
-.row{display:flex;gap:8px;flex-wrap:wrap}
-input,button{padding:9px 12px;margin:4px 0;border-radius:8px;border:1px solid #3f3f46;background:#09090b;color:#fff;font-size:13px}
-input{flex:1;min-width:140px}
-button{background:#2563eb;border:none;font-weight:600;cursor:pointer}
-button.danger{background:#dc2626}button.ok{background:#16a34a}button.sm{padding:5px 10px;font-size:12px}
-table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
-th,td{text-align:left;padding:8px;border-bottom:1px solid #27272a}
-.badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
+*{box-sizing:border-box}
+body{font-family:Inter,system-ui,sans-serif;background:#07070b;color:#e4e4e7;max-width:880px;margin:28px auto;padding:16px}
+.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.hdr h2{margin:0;font-size:18px;letter-spacing:.03em;color:#fff}
+.pills{display:flex;gap:8px;align-items:center;font-size:12px}
+.pill{padding:4px 10px;border-radius:999px;background:#18181b;border:1px solid #27272a}
+.card{background:#111116;border:1px solid #22222a;border-radius:12px;padding:16px;margin-bottom:14px}
+.card h3{margin:0 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:#a1a1aa}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,button{padding:9px 12px;border-radius:8px;border:1px solid #2e2e38;background:#09090d;color:#fff;font-size:13px}
+input{flex:1;min-width:140px}input:focus{outline:none;border-color:#3b82f6}
+button{background:#2563eb;border:none;font-weight:600;cursor:pointer}button:hover{filter:brightness(1.1)}
+button.danger{background:#dc2626}button.ok{background:#16a34a}button.ghost{background:#27272a}button.sm{padding:5px 10px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #1e1e26}th{color:#71717a;font-weight:600;font-size:11px;text-transform:uppercase}
+.badge{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700}
 .on{background:#14532d;color:#86efac}.off{background:#7f1d1d;color:#fca5a5}
 </style></head>
 <body>
-<h2>SRIRAMGANDHI'S TOOLKIT — Admin</h2>
-<div class="card">
-  <div class="row"><input id="key" type="password" placeholder="Paste ADMIN_KEY"><button onclick="loadStatus()">Connect / Refresh</button></div>
-  <div id="summary" style="margin-top:8px;font-size:13px;color:#a1a1aa"></div>
+<div class="hdr">
+  <h2>SRIRAMGANDHI'S TOOLKIT — Admin</h2>
+  <div class="pills"><span class="pill" id="p-kill">Kill All: -</span><span class="pill" id="p-ver">Min Ver: -</span><span class="pill" id="p-cnt">Users: 0</span><button class="sm ghost" onclick="clearKey()">Lock</button></div>
 </div>
-<div class="card">
-  <h3>Active &amp; Registered Users</h3>
-  <table><thead><tr><th>User</th><th>Status</th><th>Expires</th><th>Last Seen</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table>
+<div class="card" id="auth-box">
+  <div class="row"><input id="key" type="password" placeholder="Enter ADMIN_KEY (saved locally)"><button onclick="saveKey()">Unlock</button></div>
 </div>
-<div class="card">
-  <h3>Create / Update User</h3>
-  <div class="row"><input id="u" placeholder="Username"><input id="p" placeholder="Password"><input id="exp" placeholder="Expires ISO (optional)"><button onclick="saveUser()">Save</button></div>
-</div>
-<div class="card">
-  <h3>Global Controls</h3>
-  <div class="row">
-    <button class="danger" onclick="setKill(true)">KILL ALL</button>
-    <button class="ok" onclick="setKill(false)">UNLOCK ALL</button>
-    <input id="mv" placeholder="Min Version (e.g. 1.4.2)">
-    <button onclick="setMinVer()">Set Min Version</button>
+<div id="panel" hidden>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><h3>Users</h3><button class="sm ghost" onclick="loadStatus()">Refresh</button></div>
+    <table><thead><tr><th>User</th><th>Status</th><th>Expires</th><th>Last Seen</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table>
+  </div>
+  <div class="card">
+    <h3>Create / Update User</h3>
+    <div class="row"><input id="u" placeholder="Username"><input id="p" placeholder="Password"><input id="exp" placeholder="Expires ISO (e.g. 2026-12-31T23:59:59Z)"><button onclick="saveUser()">Save User</button></div>
+  </div>
+  <div class="card">
+    <h3>Global Controls</h3>
+    <div class="row"><button class="danger" onclick="setKill(true)">KILL ALL</button><button class="ok" onclick="setKill(false)">UNLOCK ALL</button><input id="mv" placeholder="Min Version (e.g. 1.4.2)"><button onclick="setMinVer()">Set Min Version</button></div>
   </div>
 </div>
 <script>
-const h=()=>({'Content-Type':'application/json','X-Admin-Key':document.getElementById('key').value});
+const K='sg_admin_key';
+const h=()=>({'Content-Type':'application/json','X-Admin-Key':localStorage.getItem(K)||''});
+function saveKey(){localStorage.setItem(K,document.getElementById('key').value.trim());loadStatus();}
+function clearKey(){localStorage.removeItem(K);document.getElementById('auth-box').hidden=false;document.getElementById('panel').hidden=true;}
 async function loadStatus(){
+  if(!localStorage.getItem(K))return;
   const r=await fetch('/admin/status',{headers:h()});
+  if(!r.ok){clearKey();return;}
   const d=await r.json();
-  if(!r.ok){document.getElementById('summary').textContent=d.message||'Error';return;}
-  document.getElementById('summary').textContent='Kill All: '+(d.killAll?'ON':'OFF')+' | Min Version: '+d.minVersion+' | Users: '+d.users.length;
+  document.getElementById('auth-box').hidden=true;
+  document.getElementById('panel').hidden=false;
+  document.getElementById('p-kill').textContent='Kill All: '+(d.killAll?'ON':'OFF');
+  document.getElementById('p-ver').textContent='Min Ver: '+d.minVersion;
+  document.getElementById('p-cnt').textContent='Users: '+d.users.length;
   document.getElementById('users').innerHTML=d.users.map(x=>\`<tr>
-    <td>\${x.username}</td>
+    <td><b>\${x.username}</b></td>
     <td><span class="badge \${x.enabled?'on':'off'}">\${x.enabled?'ACTIVE':'KILLED'}</span></td>
     <td>\${x.expiresAt||'Never'}</td>
-    <td>\${x.lastSeen||'Never'}</td>
-    <td><button class="sm \${x.enabled?'danger':'ok'}" onclick="toggle('\${x.username}',\${!x.enabled})">\${x.enabled?'Kill':'Enable'}</button>
-        <button class="sm" onclick="del('\${x.username}')">Delete</button></td>
+    <td>\${x.lastSeen?new Date(x.lastSeen).toLocaleString():'Never'}</td>
+    <td class="row"><button class="sm \${x.enabled?'danger':'ok'}" onclick="toggle('\${x.username}',\${!x.enabled})">\${x.enabled?'Kill':'Enable'}</button>
+        <button class="sm ghost" onclick="del('\${x.username}')">Delete</button></td>
   </tr>\`).join('');
 }
-async function saveUser(){await fetch('/admin/users',{method:'POST',headers:h(),body:JSON.stringify({username:u.value,password:p.value,expiresAt:exp.value||null})});loadStatus();}
+async function saveUser(){await fetch('/admin/users',{method:'POST',headers:h(),body:JSON.stringify({username:u.value,password:p.value,expiresAt:exp.value||null})});u.value='';p.value='';loadStatus();}
 async function toggle(username,enabled){await fetch('/admin/user-toggle',{method:'POST',headers:h(),body:JSON.stringify({username,enabled})});loadStatus();}
 async function del(username){await fetch('/admin/user-delete',{method:'POST',headers:h(),body:JSON.stringify({username})});loadStatus();}
 async function setKill(v){await fetch('/admin/kill-all',{method:'POST',headers:h(),body:JSON.stringify({killAll:v})});loadStatus();}
 async function setMinVer(){await fetch('/admin/min-version',{method:'POST',headers:h(),body:JSON.stringify({minVersion:mv.value})});loadStatus();}
+loadStatus();
 </script></body></html>`);
   }
 
