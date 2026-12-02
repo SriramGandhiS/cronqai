@@ -8,8 +8,21 @@ const PORT = Number(process.env.PORT || 8787);
 const ADMIN_KEY = process.env.ADMIN_KEY || 'change-this-admin-key';
 const TOKEN_SECRET = process.env.TOKEN_SECRET || 'change-this-token-secret';
 const DB_PATH = path.resolve(process.env.DB_PATH || './auth_db.json');
+const FIREBASE_URL = (process.env.FIREBASE_URL || '').replace(/\/$/, '');
+const FIREBASE_SECRET = process.env.FIREBASE_SECRET || '';
 
-function loadDb() {
+async function loadDb() {
+  if (FIREBASE_URL) {
+    const q = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
+    const r = await fetch(`${FIREBASE_URL}/auth_db.json${q}`);
+    const data = await r.json();
+    if (data && typeof data === 'object' && !data.error) {
+      return { killAll: Boolean(data.killAll), minVersion: data.minVersion || '1.4.1', users: data.users || {} };
+    }
+    const init = { killAll: false, minVersion: '1.4.1', users: {} };
+    await saveDb(init);
+    return init;
+  }
   if (!fs.existsSync(DB_PATH)) {
     const init = { killAll: false, minVersion: '1.4.1', users: {} };
     fs.writeFileSync(DB_PATH, JSON.stringify(init, null, 2));
@@ -18,7 +31,16 @@ function loadDb() {
   return JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
 }
 
-function saveDb(db) {
+async function saveDb(db) {
+  if (FIREBASE_URL) {
+    const q = FIREBASE_SECRET ? `?auth=${encodeURIComponent(FIREBASE_SECRET)}` : '';
+    await fetch(`${FIREBASE_URL}/auth_db.json${q}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(db)
+    });
+    return;
+  }
   fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
 }
 
@@ -172,7 +194,7 @@ async function setMinVer(){await fetch('/admin/min-version',{method:'POST',heade
   try {
     if (req.method === 'POST' && url.pathname === '/auth/login') {
       const { username, password, version } = await readJson(req);
-      const db = loadDb();
+      const db = await loadDb();
       const user = db.users[String(username || '')];
       if (!user || !verifyPassword(String(password || ''), user.passwordHash)) {
         return send(res, 401, { ok: false, code: 'INVALID_CREDENTIALS', message: 'Invalid ID or password.' });
@@ -182,7 +204,7 @@ async function setMinVer(){await fetch('/admin/min-version',{method:'POST',heade
 
       const token = signToken({ u: username, iat: Date.now() });
       user.lastSeen = new Date().toISOString();
-      saveDb(db);
+      await saveDb(db);
       return send(res, 200, { ok: true, token, expiresAt: user.expiresAt || null, minVersion: db.minVersion });
     }
 
@@ -190,12 +212,12 @@ async function setMinVer(){await fetch('/admin/min-version',{method:'POST',heade
       const { token, version } = await readJson(req);
       const payload = verifyToken(token);
       if (!payload) return send(res, 401, { ok: false, code: 'INVALID_TOKEN', message: 'Session invalid.' });
-      const db = loadDb();
+      const db = await loadDb();
       const user = db.users[payload.u];
       const gate = checkAccess(db, user, version);
       if (!gate.ok) return send(res, 403, gate);
       user.lastSeen = new Date().toISOString();
-      saveDb(db);
+      await saveDb(db);
       return send(res, 200, { ok: true, minVersion: db.minVersion });
     }
 
@@ -203,7 +225,7 @@ async function setMinVer(){await fetch('/admin/min-version',{method:'POST',heade
       if (req.headers['x-admin-key'] !== ADMIN_KEY) {
         return send(res, 401, { ok: false, message: 'Unauthorized' });
       }
-      const db = loadDb();
+      const db = await loadDb();
 
       if (req.method === 'GET' && url.pathname === '/admin/status') {
         const users = Object.entries(db.users).map(([name, u]) => ({
@@ -218,32 +240,32 @@ async function setMinVer(){await fetch('/admin/min-version',{method:'POST',heade
         const { username, enabled } = await readJson(req);
         if (!db.users[username]) return send(res, 404, { ok: false, message: 'User not found' });
         db.users[username].enabled = Boolean(enabled);
-        saveDb(db);
+        await saveDb(db);
         return send(res, 200, { ok: true, username, enabled: db.users[username].enabled });
       }
       if (req.method === 'POST' && url.pathname === '/admin/user-delete') {
         const { username } = await readJson(req);
         delete db.users[username];
-        saveDb(db);
+        await saveDb(db);
         return send(res, 200, { ok: true, username });
       }
       if (req.method === 'POST' && url.pathname === '/admin/users') {
         const { username, password, expiresAt = null, enabled = true } = await readJson(req);
         if (!username || !password) return send(res, 400, { ok: false, message: 'username and password required' });
         db.users[username] = { passwordHash: hashPassword(password), expiresAt, enabled: Boolean(enabled) };
-        saveDb(db);
+        await saveDb(db);
         return send(res, 200, { ok: true, username, expiresAt, enabled: Boolean(enabled) });
       }
       if (req.method === 'POST' && url.pathname === '/admin/kill-all') {
         const { killAll } = await readJson(req);
         db.killAll = Boolean(killAll);
-        saveDb(db);
+        await saveDb(db);
         return send(res, 200, { ok: true, killAll: db.killAll });
       }
       if (req.method === 'POST' && url.pathname === '/admin/min-version') {
         const { minVersion } = await readJson(req);
         db.minVersion = String(minVersion || '1.4.1');
-        saveDb(db);
+        await saveDb(db);
         return send(res, 200, { ok: true, minVersion: db.minVersion });
       }
     }
