@@ -191,6 +191,7 @@ function renderUsers(){
     <td>\${x.expiresAt?new Date(x.expiresAt).toLocaleString():'Never'}</td>
     <td>\${x.lastSeen?new Date(x.lastSeen).toLocaleString():'Never'}</td>
     <td class="row"><button class="sm \${x.enabled?'danger':'ok'}" onclick="toggle('\${x.username}',\${!x.enabled})">\${x.enabled?'Kill':'Enable'}</button>
+        <button class="sm ghost" onclick="logoutUser('\${x.username}')">Logout</button>
         <button class="sm ghost" onclick="del('\${x.username}')">Delete</button></td>
   </tr>\`).join('');
 }
@@ -215,6 +216,7 @@ async function saveUser(){
 }
 setInterval(loadStatus,15000);
 async function toggle(username,enabled){await fetch('/admin/user-toggle',{method:'POST',headers:h(),body:JSON.stringify({username,enabled})});loadStatus();}
+async function logoutUser(username){await fetch('/admin/user-logout',{method:'POST',headers:h(),body:JSON.stringify({username})});loadStatus();}
 async function del(username){await fetch('/admin/user-delete',{method:'POST',headers:h(),body:JSON.stringify({username})});loadStatus();}
 async function setKill(v){await fetch('/admin/kill-all',{method:'POST',headers:h(),body:JSON.stringify({killAll:v})});loadStatus();}
 async function setMinVer(){await fetch('/admin/min-version',{method:'POST',headers:h(),body:JSON.stringify({minVersion:mv.value})});loadStatus();}
@@ -233,7 +235,7 @@ loadStatus();
       const gate = checkAccess(db, user, version);
       if (!gate.ok) return send(res, 403, gate);
 
-      const token = signToken({ u: username, iat: Date.now() });
+      const token = signToken({ u: username, tv: user.tokenVersion || 0, iat: Date.now() });
       user.lastSeen = new Date().toISOString();
       await saveDb(db);
       return send(res, 200, { ok: true, token, expiresAt: user.expiresAt || null, minVersion: db.minVersion });
@@ -245,6 +247,9 @@ loadStatus();
       if (!payload) return send(res, 401, { ok: false, code: 'INVALID_TOKEN', message: 'Session invalid.' });
       const db = await loadDb();
       const user = db.users[payload.u];
+      if (!user || (payload.tv || 0) !== (user.tokenVersion || 0)) {
+        return send(res, 401, { ok: false, code: 'LOGGED_OUT', message: 'Logged out by admin.' });
+      }
       const gate = checkAccess(db, user, version);
       if (!gate.ok) return send(res, 403, gate);
       user.lastSeen = new Date().toISOString();
@@ -273,6 +278,13 @@ loadStatus();
         db.users[username].enabled = Boolean(enabled);
         await saveDb(db);
         return send(res, 200, { ok: true, username, enabled: db.users[username].enabled });
+      }
+      if (req.method === 'POST' && url.pathname === '/admin/user-logout') {
+        const { username } = await readJson(req);
+        if (!db.users[username]) return send(res, 404, { ok: false, message: 'User not found' });
+        db.users[username].tokenVersion = (db.users[username].tokenVersion || 0) + 1;
+        await saveDb(db);
+        return send(res, 200, { ok: true, username });
       }
       if (req.method === 'POST' && url.pathname === '/admin/user-delete') {
         const { username } = await readJson(req);
