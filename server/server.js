@@ -165,7 +165,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #1e1e26}th{color:
   </div>
   <div class="card">
     <h3>Create / Update User</h3>
-    <div class="row"><input id="u" placeholder="Username"><input id="p" placeholder="Password"><input id="expDate" type="date" title="Expires at end of selected day"><button class="sm ghost" onclick="setDays(1)">+1d</button><button class="sm ghost" onclick="setDays(7)">+7d</button><button class="sm ghost" onclick="setDays(30)">+30d</button><button class="sm ghost" onclick="document.getElementById('expDate').value=''">Never</button><button onclick="saveUser()">Save User</button></div>
+    <div class="row"><input id="u" placeholder="Username"><input id="p" placeholder="Password"><input id="expDate" type="date" title="Expires at end of selected day"><button class="sm ghost" onclick="setMins(2)">+2m</button><button class="sm ghost" onclick="setDays(1)">+1d</button><button class="sm ghost" onclick="setDays(7)">+7d</button><button class="sm ghost" onclick="setDays(30)">+30d</button><button class="sm ghost" onclick="clearExp()">Never</button><button onclick="saveUser()">Save User</button></div>
   </div>
   <div class="card">
     <h3>Global Controls</h3>
@@ -178,14 +178,17 @@ const h=()=>({'Content-Type':'application/json','X-Admin-Key':localStorage.getIt
 function saveKey(){localStorage.setItem(K,document.getElementById('key').value.trim());loadStatus();}
 function clearKey(){localStorage.removeItem(K);document.getElementById('auth-box').hidden=false;document.getElementById('panel').hidden=true;}
 let allUsers=[];
-function setDays(n){const d=new Date(Date.now()+n*86400000);document.getElementById('expDate').value=d.toISOString().slice(0,10);}
+let customExpIso=null;
+function setMins(m){customExpIso=new Date(Date.now()+m*60000).toISOString();document.getElementById('expDate').value='';}
+function setDays(n){customExpIso=null;const d=new Date(Date.now()+n*86400000);document.getElementById('expDate').value=d.toISOString().slice(0,10);}
+function clearExp(){customExpIso=null;document.getElementById('expDate').value='';}
 function renderUsers(){
   const q=(document.getElementById('q').value||'').toLowerCase();
   const list=allUsers.filter(x=>x.username.toLowerCase().includes(q));
   document.getElementById('users').innerHTML=list.map(x=>\`<tr>
     <td><b>\${x.username}</b></td>
     <td><span class="badge \${x.enabled?'on':'off'}">\${x.enabled?'ACTIVE':'KILLED'}</span></td>
-    <td>\${x.expiresAt?new Date(x.expiresAt).toLocaleDateString():'Never'}</td>
+    <td>\${x.expiresAt?new Date(x.expiresAt).toLocaleString():'Never'}</td>
     <td>\${x.lastSeen?new Date(x.lastSeen).toLocaleString():'Never'}</td>
     <td class="row"><button class="sm \${x.enabled?'danger':'ok'}" onclick="toggle('\${x.username}',\${!x.enabled})">\${x.enabled?'Kill':'Enable'}</button>
         <button class="sm ghost" onclick="del('\${x.username}')">Delete</button></td>
@@ -206,9 +209,9 @@ async function loadStatus(){
 }
 async function saveUser(){
   const dv=document.getElementById('expDate').value;
-  const expiresAt=dv?dv+'T23:59:59.999Z':null;
+  const expiresAt=customExpIso||(dv?dv+'T23:59:59.999Z':null);
   await fetch('/admin/users',{method:'POST',headers:h(),body:JSON.stringify({username:u.value,password:p.value,expiresAt})});
-  u.value='';p.value='';loadStatus();
+  u.value='';p.value='';customExpIso=null;loadStatus();
 }
 setInterval(loadStatus,15000);
 async function toggle(username,enabled){await fetch('/admin/user-toggle',{method:'POST',headers:h(),body:JSON.stringify({username,enabled})});loadStatus();}
