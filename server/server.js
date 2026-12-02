@@ -160,12 +160,12 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #1e1e26}th{color:
 </div>
 <div id="panel" hidden>
   <div class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><h3>Users</h3><button class="sm ghost" onclick="loadStatus()">Refresh</button></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px"><h3>Users</h3><input id="q" placeholder="Filter users..." oninput="renderUsers()" style="max-width:200px;padding:5px 9px;font-size:12px"><button class="sm ghost" onclick="loadStatus()">Refresh</button></div>
     <table><thead><tr><th>User</th><th>Status</th><th>Expires</th><th>Last Seen</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table>
   </div>
   <div class="card">
     <h3>Create / Update User</h3>
-    <div class="row"><input id="u" placeholder="Username"><input id="p" placeholder="Password"><input id="exp" placeholder="Expires ISO (e.g. 2026-12-31T23:59:59Z)"><button onclick="saveUser()">Save User</button></div>
+    <div class="row"><input id="u" placeholder="Username"><input id="p" placeholder="Password"><input id="expDate" type="date" title="Expires at end of selected day"><button class="sm ghost" onclick="setDays(1)">+1d</button><button class="sm ghost" onclick="setDays(7)">+7d</button><button class="sm ghost" onclick="setDays(30)">+30d</button><button class="sm ghost" onclick="document.getElementById('expDate').value=''">Never</button><button onclick="saveUser()">Save User</button></div>
   </div>
   <div class="card">
     <h3>Global Controls</h3>
@@ -177,26 +177,40 @@ const K='sg_admin_key';
 const h=()=>({'Content-Type':'application/json','X-Admin-Key':localStorage.getItem(K)||''});
 function saveKey(){localStorage.setItem(K,document.getElementById('key').value.trim());loadStatus();}
 function clearKey(){localStorage.removeItem(K);document.getElementById('auth-box').hidden=false;document.getElementById('panel').hidden=true;}
-async function loadStatus(){
-  if(!localStorage.getItem(K))return;
-  const r=await fetch('/admin/status',{headers:h()});
-  if(!r.ok){clearKey();return;}
-  const d=await r.json();
-  document.getElementById('auth-box').hidden=true;
-  document.getElementById('panel').hidden=false;
-  document.getElementById('p-kill').textContent='Kill All: '+(d.killAll?'ON':'OFF');
-  document.getElementById('p-ver').textContent='Min Ver: '+d.minVersion;
-  document.getElementById('p-cnt').textContent='Users: '+d.users.length;
-  document.getElementById('users').innerHTML=d.users.map(x=>\`<tr>
+let allUsers=[];
+function setDays(n){const d=new Date(Date.now()+n*86400000);document.getElementById('expDate').value=d.toISOString().slice(0,10);}
+function renderUsers(){
+  const q=(document.getElementById('q').value||'').toLowerCase();
+  const list=allUsers.filter(x=>x.username.toLowerCase().includes(q));
+  document.getElementById('users').innerHTML=list.map(x=>\`<tr>
     <td><b>\${x.username}</b></td>
     <td><span class="badge \${x.enabled?'on':'off'}">\${x.enabled?'ACTIVE':'KILLED'}</span></td>
-    <td>\${x.expiresAt||'Never'}</td>
+    <td>\${x.expiresAt?new Date(x.expiresAt).toLocaleDateString():'Never'}</td>
     <td>\${x.lastSeen?new Date(x.lastSeen).toLocaleString():'Never'}</td>
     <td class="row"><button class="sm \${x.enabled?'danger':'ok'}" onclick="toggle('\${x.username}',\${!x.enabled})">\${x.enabled?'Kill':'Enable'}</button>
         <button class="sm ghost" onclick="del('\${x.username}')">Delete</button></td>
   </tr>\`).join('');
 }
-async function saveUser(){await fetch('/admin/users',{method:'POST',headers:h(),body:JSON.stringify({username:u.value,password:p.value,expiresAt:exp.value||null})});u.value='';p.value='';loadStatus();}
+async function loadStatus(){
+  if(!localStorage.getItem(K))return;
+  const r=await fetch('/admin/status',{headers:h()});
+  if(!r.ok){clearKey();return;}
+  const d=await r.json();
+  allUsers=d.users||[];
+  document.getElementById('auth-box').hidden=true;
+  document.getElementById('panel').hidden=false;
+  document.getElementById('p-kill').textContent='Kill All: '+(d.killAll?'ON':'OFF');
+  document.getElementById('p-ver').textContent='Min Ver: '+d.minVersion;
+  document.getElementById('p-cnt').textContent='Users: '+allUsers.length;
+  renderUsers();
+}
+async function saveUser(){
+  const dv=document.getElementById('expDate').value;
+  const expiresAt=dv?dv+'T23:59:59.999Z':null;
+  await fetch('/admin/users',{method:'POST',headers:h(),body:JSON.stringify({username:u.value,password:p.value,expiresAt})});
+  u.value='';p.value='';loadStatus();
+}
+setInterval(loadStatus,15000);
 async function toggle(username,enabled){await fetch('/admin/user-toggle',{method:'POST',headers:h(),body:JSON.stringify({username,enabled})});loadStatus();}
 async function del(username){await fetch('/admin/user-delete',{method:'POST',headers:h(),body:JSON.stringify({username})});loadStatus();}
 async function setKill(v){await fetch('/admin/kill-all',{method:'POST',headers:h(),body:JSON.stringify({killAll:v})});loadStatus();}
