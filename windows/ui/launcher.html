@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cronq Launcher</title>
+<style>
+  :root {
+    --bg-sidebar: #09090b;
+    --bg-main: #111114;
+    --bg-card: #18181d;
+    --bg-elev: #222229;
+    --border: #27272f;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --accent: #f97316;
+    --accent-hover: #fb923c;
+    --green: #22c55e;
+    --amber: #eab308;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html { width: 100%; height: 100%; }
+  html, body {
+    font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background: var(--bg-main);
+    color: var(--text);
+  }
+  body {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    overflow: hidden;
+  }
+  .sidebar {
+    width: 248px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 26px 16px 18px;
+    flex-shrink: 0;
+  }
+  .brand { padding: 0 8px 24px; }
+  .brand-title { font-size: 28px; font-weight: 900; letter-spacing: 1px; font-style: italic; color: #fff; }
+  .brand-pill {
+    display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 5px;
+    background: var(--accent); color: #000; font-size: 11px; font-weight: 800; letter-spacing: .7px;
+  }
+  .nav { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .nav-btn {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 14px; border-radius: 9px; border: none; background: transparent;
+    color: var(--muted); font-size: 14.5px; font-weight: 500; cursor: pointer; text-align: left;
+    transition: background .15s, color .15s;
+  }
+  .nav-btn:hover { background: #18181b; color: #fff; }
+  .nav-btn.active { background: #1f1f24; color: #fff; font-weight: 600; border-left: 3px solid var(--accent); }
+  .badge {
+    background: var(--accent); color: #000; font-size: 11px; font-weight: 800;
+    padding: 2px 7px; border-radius: 999px;
+  }
+  .sidebar-footer {
+    margin-top: auto; padding: 12px 14px; border-radius: 10px; background: #141418;
+    border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between;
+    font-size: 12.5px; color: var(--muted);
+  }
+  .link-btn { background: none; border: none; color: #d4d4d8; cursor: pointer; font-size: 12.5px; font-weight: 600; }
+  .link-btn:hover { color: #fff; text-decoration: underline; }
+
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .content { flex: 1; overflow-y: auto; padding: 30px 44px 24px; width: 100%; }
+  .content::-webkit-scrollbar { width: 8px; }
+  .content::-webkit-scrollbar-track { background: #0d0d10; }
+  .content::-webkit-scrollbar-thumb { background: #2c2c36; border-radius: 999px; }
+  .content::-webkit-scrollbar-thumb:hover { background: #3f3f4e; }
+  .req-pill {
+    padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    background: rgba(34,197,94,.14); color: #4ade80; border: 1px solid rgba(34,197,94,.35);
+    white-space: nowrap;
+  }
+  .page { display: none; animation: fadeIn .18s ease; }
+  .page.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+  h1 { font-size: 32px; font-weight: 700; margin-bottom: 6px; letter-spacing: -.3px; }
+  .subtitle { font-size: 14.5px; color: var(--muted); margin-bottom: 16px; }
+  .status-strip { display: flex; flex-wrap: wrap; gap: 20px; margin-bottom: 22px; font-size: 13.5px; color: #e4e4e7; }
+  .dot-item { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--green); box-shadow: 0 0 10px rgba(34,197,94,.6); }
+  .dot.warn { background: var(--amber); box-shadow: 0 0 10px rgba(234,179,8,.6); }
+
+  .install-state-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 18px; border-radius: 10px; margin-bottom: 16px;
+    background: rgba(34,197,94,.1); border: 1px solid rgba(34,197,94,.35); font-size: 14px;
+  }
+  .install-state-banner.missing {
+    background: rgba(249,115,22,.12); border-color: rgba(249,115,22,.45); color: #fed7aa;
+  }
+  .install-state-banner.outdated {
+    background: rgba(234,179,8,.12); border-color: rgba(234,179,8,.45); color: #fde68a;
+  }
+
+  .sec-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.5px; font-weight: 700; letter-spacing: 1px; color: var(--muted);
+    margin: 20px 0 10px; text-transform: uppercase;
+  }
+  .card {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 20px; margin-bottom: 14px;
+  }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 20px;
+    padding: 12px 0; border-bottom: 1px solid #22222a;
+  }
+  .row:last-child { border-bottom: none; padding-bottom: 0; }
+  .row:first-child { padding-top: 0; }
+  .row-title { font-size: 15px; font-weight: 600; }
+  .row-desc { font-size: 13px; color: var(--muted); margin-top: 3px; }
+
+  .seg { display: inline-flex; background: #101014; border: 1px solid var(--border); border-radius: 9px; padding: 4px; gap: 4px; }
+  .seg button {
+    border: none; background: transparent; color: var(--muted); padding: 7px 14px;
+    border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; transition: .15s;
+  }
+  .seg button.active { background: var(--accent); color: #000; }
+
+  select.sel {
+    background: #101014; border: 1px solid var(--border); color: #fff;
+    padding: 8px 14px; border-radius: 8px; font-size: 13.5px; outline: none; cursor: pointer;
+  }
+  .input-row { display: flex; gap: 10px; width: 100%; margin-top: 10px; }
+  .text-in {
+    flex: 1; background: #101014; border: 1px solid var(--border); border-radius: 8px;
+    color: #fff; padding: 10px 14px; font-size: 13.5px; font-family: Consolas, monospace; outline: none;
+  }
+  .text-in:focus { border-color: var(--accent); }
+  .btn-sec {
+    background: var(--bg-elev); border: 1px solid var(--border); color: #fff;
+    padding: 10px 16px; border-radius: 8px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn-sec:hover { background: #2c2c35; }
+  .btn-sec:disabled, .btn-prim:disabled { opacity: .45; cursor: not-allowed; }
+
+  .switch { position: relative; width: 46px; height: 24px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; inset: 0; background: #2c2c35; border-radius: 999px; cursor: pointer; transition: .2s;
+  }
+  .slider:before {
+    content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
+    background: #fff; border-radius: 50%; transition: .2s;
+  }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider:before { transform: translateX(22px); }
+
+  .prog-wrap { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; margin-top: 14px; }
+  .prog-top { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+  .prog-track { height: 12px; background: #101014; border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+  .prog-fill {
+    height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #fb923c, var(--green));
+    background-size: 200% 100%; border-radius: 999px; transition: width .25s ease;
+    animation: shimmer 1.6s linear infinite;
+  }
+  @keyframes shimmer { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+  .prog-meta { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 8px; }
+
+  .bottom-bar {
+    border-top: 1px solid var(--border); background: #0d0d10; padding: 16px 42px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  }
+  .btn-prim {
+    background: var(--accent); color: #000; border: none; border-radius: 9px;
+    padding: 13px 28px; font-size: 15px; font-weight: 800; cursor: pointer; transition: .15s;
+  }
+  .btn-prim:hover { background: var(--accent-hover); }
+  .btn-green { background: var(--green); color: #000; }
+  .btn-green:hover { background: #4ade80; }
+
+  @keyframes blinkPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(249,115,22,.75); transform: scale(1); }
+    50% { box-shadow: 0 0 22px 4px rgba(249,115,22,.9); transform: scale(1.03); }
+  }
+  .blink-cta { animation: blinkPulse 1.1s infinite ease-in-out; }
+
+  .log-box {
+    background: #09090b; border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px; height: 420px; overflow-y: auto; font-family: Consolas, monospace;
+    font-size: 13px; color: #e4e4e7; white-space: pre-wrap; user-select: text;
+  }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-title">CRONQ</div>
+      <span class="brand-pill">BY SRIRAM</span>
+    </div>
+    <nav class="nav">
+      <button class="nav-btn active" data-tab="setup"><span>▶ Setup &amp; Launch</span></button>
+      <button class="nav-btn" data-tab="settings"><span>⚙ Settings</span></button>
+      <button class="nav-btn" data-tab="system"><span>🛡 System</span><span class="badge" id="sys-badge">0</span></button>
+      <button class="nav-btn" data-tab="updates"><span>↻ Updates</span><span class="badge" id="upd-badge" style="display:none">!</span></button>
+      <button class="nav-btn" data-tab="logs"><span>&gt;_ Logs</span></button>
+    </nav>
+    <div class="sidebar-footer">
+      <span>v1.0.0</span>
+      <button class="link-btn" id="btn-side-upd">Updates</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div style="display:flex;align-items:center;justify-content:flex-end;padding:12px 44px 0;gap:10px;flex-shrink:0">
+      <button id="btn-author-profile" class="btn-sec" style="display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-size:12.5px">
+        <span style="width:8px;height:8px;border-radius:50%;background:#f97316;display:inline-block"></span>
+        <span>Author: <strong>SriramGandhiS</strong> &middot; github.com/SriramGandhiS ↗</span>
+      </button>
+    </div>
+    <div class="content" style="padding-top:12px">
+      <!-- SETUP TAB -->
+      <section id="tab-setup" class="page active">
+        <h1>Setup &amp; Launch</h1>
+        <div class="subtitle" id="hw-line">Detecting system hardware...</div>
+        <div class="status-strip">
+          <div class="dot-item"><span class="dot" id="dot-dir"></span><span id="lbl-dir">Install folder</span></div>
+          <div class="dot-item"><span class="dot" id="dot-wv2"></span><span id="lbl-wv2">WebView2</span></div>
+          <div class="dot-item"><span class="dot" id="dot-uia"></span><span id="lbl-uia">Admin + UIAccess</span></div>
+          <div class="dot-item"><span class="dot" id="dot-svc"></span><span id="lbl-svc">CronqSvc</span></div>
+        </div>
+
+        <div class="install-state-banner" id="state-banner">
+          <span id="state-banner-text">Checking installation status...</span>
+          <button class="btn-prim" id="btn-banner-action" style="padding:8px 18px;font-size:13.5px;display:none">INSTALL NOW</button>
+        </div>
+
+        <div class="sec-head"><span>Device Profile</span></div>
+        <div class="card">
+          <div class="row">
+            <div>
+              <div class="row-title">Performance Preset</div>
+              <div class="row-desc" id="preset-desc">Tunes overlay memory, snap history &amp; sizing for your hardware</div>
+            </div>
+            <div class="seg" id="preset-seg">
+              <button data-preset="low">Low-End</button>
+              <button data-preset="balanced" class="active">Balanced</button>
+              <button data-preset="full">Full</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-head"><span>Install Location</span></div>
+        <div class="card">
+          <div class="row-title">Root Directory (Recommended: C:\Program Files\Cronq)</div>
+          <div class="input-row">
+            <input class="text-in" id="install-dir" value="C:\Program Files\Cronq">
+            <button class="btn-sec" id="btn-browse">Browse...</button>
+            <button class="btn-sec" id="btn-find-old">Find Older</button>
+          </div>
+        </div>
+
+        <div class="sec-head"><span>Core Bundle &amp; Options</span></div>
+        <div class="card">
+          <div class="row">
+            <div><div class="row-title">Auto-Start Watchdog (CronqSvc)</div><div class="row-desc">Runs as SYSTEM with auto-respawn on sign-in</div></div>
+            <span class="req-pill">&#10003; Core · Always On</span>
+          </div>
+          <div class="row">
+            <div><div class="row-title">UIAccess + Trusted Signing</div><div class="row-desc">Automatically signs binaries &amp; enables full overlay capability</div></div>
+            <span class="req-pill">&#10003; Core · Always On</span>
+          </div>
+          <div class="row">
+            <div><div class="row-title">Auto-Update from GitHub on Launch</div><div class="row-desc">Automatically syncs updates from SriramGandhiS/cronqai when newer builds exist</div></div>
+            <label class="switch"><input type="checkbox" id="chk-autoupd" checked><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div><div class="row-title">Desktop &amp; Start Menu Shortcuts</div><div class="row-desc">Creates shortcuts with Cronq Toolkit icon</div></div>
+            <label class="switch"><input type="checkbox" id="chk-shortcuts" checked><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div class="prog-wrap">
+          <div class="prog-top"><span id="prog-step">Ready</span><span id="prog-pct">0%</span></div>
+          <div class="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
+          <div class="prog-meta"><span id="prog-elapsed">Elapsed: 00:00</span><span id="prog-eta">Est. Remaining: --:--</span></div>
+        </div>
+      </section>
+
+      <!-- SETTINGS TAB -->
+      <section id="tab-settings" class="page">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
+          <div>
+            <h1>Configuration &amp; Hotkeys</h1>
+            <div class="subtitle">Every change auto-saves &amp; applies live to Cronq immediately</div>
+          </div>
+          <span class="req-pill" id="cfg-saved-pill" style="opacity:0;transition:opacity .25s">&#10003; Applied Live</span>
+        </div>
+        <div class="sec-head"><span>Overlay &amp; Performance</span></div>
+        <div class="card">
+          <div class="row">
+            <div><div class="row-title">Low-End Optimization</div><div class="row-desc">Compact window (340x560) &amp; reduced snap retention (10 files)</div></div>
+            <label class="switch"><input type="checkbox" id="chk-lowend"><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div><div class="row-title">Overlay Corner</div><div class="row-desc">Default screen anchor position</div></div>
+            <select class="sel" id="set-corner">
+              <option value="bottom-left" selected>Bottom-Left</option>
+              <option value="bottom-right">Bottom-Right</option>
+            </select>
+          </div>
+          <div class="row">
+            <div><div class="row-title">Overlay Opacity</div><div class="row-desc" id="op-lbl">100%</div></div>
+            <input type="range" id="set-opacity" min="0.3" max="1.0" step="0.05" value="1.0" style="width:160px;accent-color:#f97316">
+          </div>
+          <div class="row">
+            <div><div class="row-title">Appearance Theme</div><div class="row-desc">Default visual mode</div></div>
+            <select class="sel" id="set-mode">
+              <option value="0" selected>Solid Dark</option>
+              <option value="1">Solid Light</option>
+              <option value="2">Camo Light (Glass)</option>
+              <option value="3">Camo Dark (Glass)</option>
+            </select>
+          </div>
+          <div class="row">
+            <div><div class="row-title">Default Key Mode</div><div class="row-desc">Mirror (non-blocking) vs Exclusive (capture keys)</div></div>
+            <select class="sel" id="set-keymode">
+              <option value="mirror" selected>Mirror</option>
+              <option value="exclusive">Exclusive</option>
+            </select>
+          </div>
+          <div class="row">
+            <div><div class="row-title">Ghost Typer Speed</div><div class="row-desc">Typing dispatch cadence</div></div>
+            <select class="sel" id="set-speed">
+              <option value="0" selected>Slow (Human)</option>
+              <option value="1">Moderate</option>
+              <option value="2">Fast</option>
+            </select>
+          </div>
+          <div class="row">
+            <div><div class="row-title">DX11 Auto-Attach Targets (dx_targets.txt)</div><div class="row-desc">Comma-separated .exe names for automatic exclusive-fullscreen hook</div></div>
+            <input class="text-in" id="set-dxtargets" style="max-width:260px" placeholder="e.g. game.exe, app.exe">
+          </div>
+        </div>
+
+        <div class="sec-head"><span>Hotkeys (Alt + Key)</span></div>
+        <div class="card">
+          <div class="row">
+            <div><div class="row-title">Toggle Overlay (Alt + Key)</div><div class="row-desc">Default: c (Alt+C) &middot; If set to X, Alt+C switches to Camouflage</div></div>
+            <input class="text-in" id="hk-toggle" maxlength="1" style="max-width:72px;text-align:center;text-transform:uppercase" value="c">
+          </div>
+          <div class="row">
+            <div><div class="row-title">Switch Key Mode (Alt + Key)</div><div class="row-desc">Default: m (Alt+M)</div></div>
+            <input class="text-in" id="hk-mode" maxlength="1" style="max-width:72px;text-align:center;text-transform:uppercase" value="m">
+          </div>
+          <div class="row">
+            <div><div class="row-title">Ghost Click-Through (Alt + Key)</div><div class="row-desc">Default: g (Alt+G)</div></div>
+            <input class="text-in" id="hk-ghost" maxlength="1" style="max-width:72px;text-align:center;text-transform:uppercase" value="g">
+          </div>
+          <div class="row">
+            <div><div class="row-title">Snap Screenshot (Alt + Key)</div><div class="row-desc">Default: p (Alt+P)</div></div>
+            <input class="text-in" id="hk-snap" maxlength="1" style="max-width:72px;text-align:center;text-transform:uppercase" value="p">
+          </div>
+          <div class="row">
+            <div><div class="row-title">Ghost Writer (Alt + Key)</div><div class="row-desc">Default: w (Alt+W)</div></div>
+            <input class="text-in" id="hk-writer" maxlength="1" style="max-width:72px;text-align:center;text-transform:uppercase" value="w">
+          </div>
+          <div class="row">
+            <div><div class="row-title">Shield Clipboard Keys</div><div class="row-desc">Protects Ctrl+Alt+C / V from interference</div></div>
+            <label class="switch"><input type="checkbox" id="hk-shield" checked><span class="slider"></span></label>
+          </div>
+        </div>
+        <button class="btn-prim" id="btn-save-settings">SAVE &amp; APPLY ALL SETTINGS</button>
+      </section>
+
+      <!-- SYSTEM TAB -->
+      <section id="tab-system" class="page">
+        <h1>System Diagnostics</h1>
+        <div class="subtitle">Auto-captured environment health &amp; one-click repair</div>
+        <div class="card">
+          <div class="row"><div><div class="row-title">Memory (RAM)</div><div class="row-desc" id="sys-ram">--</div></div></div>
+          <div class="row"><div><div class="row-title">Processor</div><div class="row-desc" id="sys-cpu">--</div></div></div>
+          <div class="row"><div><div class="row-title">WebView2 Runtime</div><div class="row-desc" id="sys-wv2">--</div></div></div>
+          <div class="row"><div><div class="row-title">Last Installed Build</div><div class="row-desc" id="sys-last">--</div></div></div>
+        </div>
+        <button class="btn-prim" id="btn-autofix">AUTO-FIX ALL ISSUES</button>
+      </section>
+
+      <!-- UPDATES TAB -->
+      <section id="tab-updates" class="page">
+        <h1>GitHub Releases &amp; Changelog</h1>
+        <div class="subtitle">Repository: https://github.com/SriramGandhiS/cronqai</div>
+        <div class="card">
+          <div class="row"><div><div class="row-title">Local Install Timestamp</div><div class="row-desc" id="upd-local">--</div></div></div>
+          <div class="row"><div><div class="row-title">Latest GitHub Release / Commit</div><div class="row-desc" id="upd-remote">Checking GitHub...</div></div></div>
+          <div class="row"><div><div class="row-title">What Updated (Release Notes / Commit)</div><div class="row-desc" id="upd-msg" style="color:#e4e4e7">--</div></div></div>
+        </div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <button class="btn-prim" id="btn-upd-now">CHECK &amp; SYNC FROM GITHUB</button>
+          <button class="btn-sec" id="btn-open-git">↗ Open GitHub Page</button>
+          <button class="btn-sec" id="btn-bug-git">🐞 Report Bug / Feedback</button>
+        </div>
+      </section>
+
+      <!-- LOGS TAB -->
+      <section id="tab-logs" class="page">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+          <div>
+            <h1>Crash Diagnostics &amp; Logs</h1>
+            <div class="subtitle">Auto-captures crash.log &amp; cronq.log and diagnoses errors</div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn-sec" id="btn-refresh-logs">↻ Refresh Logs</button>
+            <button class="btn-sec" id="btn-bug-logs">🐞 Report Bug</button>
+          </div>
+        </div>
+        <div class="install-state-banner" id="crash-banner">
+          <span id="crash-summary">Scanning crash.log &amp; cronq.log...</span>
+        </div>
+        <div class="log-box" id="log-box">Ready.\n</div>
+      </section>
+    </div>
+
+    <footer class="bottom-bar">
+      <button class="btn-sec" id="btn-check-git">↻ Update from Git</button>
+      <div style="display:flex;gap:12px">
+        <button class="btn-prim" id="btn-install">INSTALL / REPAIR CRONQ</button>
+        <button class="btn-prim btn-green" id="btn-launch">▶ LAUNCH CRONQ</button>
+      </div>
+    </footer>
+  </main>
+
+<script>
+(() => {
+  const post = (type, data = {}) => window.chrome?.webview?.postMessage({ type, ...data });
+  const $ = id => document.getElementById(id);
+
+  document.querySelectorAll('.nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      $('tab-' + btn.dataset.tab).classList.add('active');
+    });
+  });
+  $('btn-side-upd').onclick = () => document.querySelector('[data-tab="updates"]').click();
+
+  document.querySelectorAll('#preset-seg button').forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll('#preset-seg button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      $('chk-lowend').checked = (b.dataset.preset === 'low');
+    };
+  });
+
+  function collectOpts() {
+    return {
+      dir: $('install-dir').value.trim() || 'C:\\Program Files\\Cronq',
+      autoStart: true,
+      uiAccess: true,
+      lowEnd: $('chk-lowend').checked,
+      shortcuts: $('chk-shortcuts').checked,
+      corner: $('set-corner').value,
+      mode: $('set-mode').value,
+      keyMode: $('set-keymode').value,
+      speed: $('set-speed').value,
+      opacity: $('set-opacity').value,
+      dxTargets: $('set-dxtargets').value.trim(),
+      hkToggle: ($('hk-toggle').value.trim() || 'c')[0].toLowerCase(),
+      hkMode: ($('hk-mode').value.trim() || 'm')[0].toLowerCase(),
+      hkGhost: ($('hk-ghost').value.trim() || 'g')[0].toLowerCase(),
+      hkSnap: ($('hk-snap').value.trim() || 'p')[0].toLowerCase(),
+      hkWriter: ($('hk-writer').value.trim() || 'w')[0].toLowerCase(),
+      hkShield: $('hk-shield').checked,
+    };
+  }
+  function setBusy(busy) {
+    ['btn-install','btn-check-git','btn-launch','btn-upd-now','btn-autofix','btn-browse','btn-find-old','btn-banner-action','btn-save-settings'].forEach(id => {
+      if ($(id)) $(id).disabled = busy;
+    });
+  }
+
+  $('btn-browse').onclick = () => post('browse');
+  $('btn-find-old').onclick = () => post('detectOld');
+  $('btn-install').onclick = () => { setBusy(true); post('install', collectOpts()); };
+  $('btn-banner-action').onclick = () => { setBusy(true); post($('btn-banner-action').dataset.action || 'install', collectOpts()); };
+  $('btn-autofix').onclick = () => { setBusy(true); post('install', collectOpts()); };
+  $('btn-check-git').onclick = () => { setBusy(true); post('updateGit', { dir: collectOpts().dir }); };
+  $('btn-upd-now').onclick = () => { setBusy(true); post('updateGit', { dir: collectOpts().dir }); };
+  $('btn-launch').onclick = () => post('launch', { dir: collectOpts().dir });
+  $('btn-save-settings').onclick = () => post('saveSettings', collectOpts());
+  let saveTimer = null;
+  const autoApply = (delay = 0) => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => post('saveSettings', collectOpts()), delay);
+  };
+  const openExt = (url) => {
+    const box = $('log-box');
+    if (box) { box.textContent += 'Opening ' + url + '...\n'; box.scrollTop = box.scrollHeight; }
+    post('openUrl', { url });
+  };
+  $('btn-author-profile').onclick = () => openExt('https://github.com/SriramGandhiS');
+  $('btn-open-git').onclick = () => openExt('https://github.com/SriramGandhiS/cronqai');
+  $('btn-bug-git').onclick = () => openExt('https://github.com/SriramGandhiS/cronqai/issues/new');
+  $('btn-bug-logs').onclick = () => openExt('https://github.com/SriramGandhiS/cronqai/issues/new');
+  $('btn-refresh-logs').onclick = () => post('getLogs');
+  $('set-opacity').addEventListener('input', () => {
+    $('op-lbl').textContent = Math.round(parseFloat($('set-opacity').value) * 100) + '%';
+    autoApply(120);
+  });
+  ['chk-lowend','set-corner','set-mode','set-keymode','set-speed','hk-shield'].forEach(id => {
+    if ($(id)) $(id).addEventListener('change', () => autoApply(0));
+  });
+  ['set-dxtargets','hk-toggle','hk-mode','hk-ghost','hk-snap','hk-writer'].forEach(id => {
+    if ($(id)) $(id).addEventListener('input', () => autoApply(250));
+  });
+
+  window.chrome?.webview?.addEventListener('message', e => {
+    const m = e.data || {};
+    if (m.type === 'sys') {
+      $('hw-line').textContent = `${m.totalRamGb.toFixed(1)} GB RAM (${m.freeRamGb.toFixed(1)} GB free) · ${m.cpuCores} CPU cores · ${m.isAdmin ? 'Admin' : 'Standard'}`;
+      $('sys-ram').textContent = `${m.freeRamGb.toFixed(1)} GB free / ${m.totalRamGb.toFixed(1)} GB total`;
+      $('sys-cpu').textContent = `${m.cpuCores} logical cores`;
+      $('sys-wv2').textContent = m.webView2 ? 'Installed & ready' : 'Missing (will auto-install)';
+      $('sys-last').textContent = m.lastInstalled;
+      $('upd-local').textContent = m.lastInstalled;
+      if (m.existingDir) $('install-dir').value = m.existingDir;
+      $('dot-dir').className = 'dot ' + (m.existingDir ? 'ok' : 'warn');
+      $('dot-wv2').className = 'dot ' + (m.webView2 ? 'ok' : 'warn');
+      $('dot-uia').className = 'dot ' + (m.isAdmin ? 'ok' : 'warn');
+      $('dot-svc').className = 'dot ' + (m.svcRunning ? 'ok' : 'warn');
+      let issues = (m.webView2 ? 0 : 1) + (m.svcRunning ? 0 : 1) + (m.existingDir ? 0 : 1);
+      $('sys-badge').textContent = String(issues);
+
+      const banner = $('state-banner');
+      const bAct = $('btn-banner-action');
+      const instBtn = $('btn-install');
+      if (!m.existingDir) {
+        banner.className = 'install-state-banner missing';
+        $('state-banner-text').textContent = 'Cronq is not installed yet on this PC.';
+        bAct.style.display = 'inline-block';
+        bAct.textContent = 'INSTALL CRONQ NOW';
+        bAct.dataset.action = 'install';
+        bAct.classList.add('blink-cta');
+        instBtn.textContent = 'INSTALL CRONQ NOW';
+        instBtn.classList.add('blink-cta');
+      } else {
+        banner.className = 'install-state-banner';
+        $('state-banner-text').textContent = `✓ Already Installed at ${m.existingDir} (Last: ${m.lastInstalled})`;
+        bAct.style.display = 'none';
+        bAct.classList.remove('blink-cta');
+        instBtn.textContent = 'REPAIR / REINSTALL';
+        instBtn.classList.remove('blink-cta');
+      }
+      if (m.lowEnd) {
+        document.querySelector('[data-preset="low"]').click();
+        $('preset-desc').textContent = 'Low-End Device detected — Low-End preset auto-selected!';
+      }
+    } else if (m.type === 'dir') {
+      if (m.path) $('install-dir').value = m.path;
+    } else if (m.type === 'prog') {
+      $('prog-step').textContent = m.step;
+      $('prog-pct').textContent = m.pct + '%';
+      $('prog-fill').style.width = m.pct + '%';
+      $('prog-elapsed').textContent = 'Elapsed: ' + m.elapsed;
+      $('prog-eta').textContent = 'Est. Remaining: ' + m.eta;
+    } else if (m.type === 'crashReport') {
+      const b = $('crash-banner');
+      $('crash-summary').textContent = m.summary;
+      b.className = 'install-state-banner' + (m.hasError ? ' outdated' : '');
+      if (m.tail) {
+        const box = $('log-box');
+        box.textContent = m.tail + '\n--- Launcher Events ---\n';
+        box.scrollTop = box.scrollHeight;
+      }
+    } else if (m.type === 'log') {
+      const box = $('log-box');
+      box.textContent += m.text + '\n';
+      box.scrollTop = box.scrollHeight;
+    } else if (m.type === 'gitInfo') {
+      $('upd-remote').textContent = m.text + (m.sha ? (' (' + m.sha + ')') : '');
+      if (m.message) $('upd-msg').textContent = m.message;
+      if (m.updateAvailable) {
+        $('upd-badge').style.display = 'inline-block';
+        $('btn-check-git').classList.add('blink-cta');
+        $('btn-check-git').textContent = '↻ UPDATE AVAILABLE!';
+        if ($('chk-autoupd').checked) {
+          setBusy(true);
+          post('updateGit', { dir: collectOpts().dir });
+        } else {
+          const banner = $('state-banner');
+          const bAct = $('btn-banner-action');
+          banner.className = 'install-state-banner outdated';
+          $('state-banner-text').textContent = 'Update available on GitHub (' + m.text + ')';
+          bAct.style.display = 'inline-block';
+          bAct.textContent = 'UPDATE NOW';
+          bAct.dataset.action = 'updateGit';
+          bAct.classList.add('blink-cta');
+        }
+      }
+    } else if (m.type === 'cfg') {
+      $('chk-lowend').checked = !!m.lowEnd;
+      if (m.corner) $('set-corner').value = m.corner;
+      if (m.opacity !== undefined && m.opacity !== '') {
+        const op = Math.max(0.2, Math.min(1.0, parseFloat(m.opacity) || 1.0));
+        $('set-opacity').value = op.toFixed(2);
+        $('op-lbl').textContent = Math.round(op * 100) + '%';
+      }
+      if (m.mode !== undefined) $('set-mode').value = String(m.mode);
+      if (m.keyMode) $('set-keymode').value = m.keyMode;
+      if (m.speed !== undefined) $('set-speed').value = String(m.speed);
+      if (m.dxTargets !== undefined) $('set-dxtargets').value = m.dxTargets;
+      if (m.hkToggle) $('hk-toggle').value = m.hkToggle;
+      if (m.hkMode) $('hk-mode').value = m.hkMode;
+      if (m.hkGhost) $('hk-ghost').value = m.hkGhost;
+      if (m.hkSnap) $('hk-snap').value = m.hkSnap;
+      if (m.hkWriter) $('hk-writer').value = m.hkWriter;
+      $('hk-shield').checked = m.hkShield !== false;
+    } else if (m.type === 'saved') {
+      const pill = $('cfg-saved-pill');
+      if (pill) { pill.textContent = '✓ Applied Live'; pill.style.opacity = '1'; setTimeout(() => { pill.style.opacity = '0'; }, 1800); }
+      const btn = $('btn-save-settings');
+      btn.textContent = '✓ SAVED & APPLIED!';
+      btn.classList.add('btn-green');
+      setTimeout(() => { btn.textContent = 'SAVE & APPLY ALL SETTINGS'; btn.classList.remove('btn-green'); }, 1800);
+    } else if (m.type === 'saveError') {
+      const pill = $('cfg-saved-pill');
+      if (pill) { pill.textContent = '⚠ Save Failed'; pill.style.opacity = '1'; setTimeout(() => { pill.style.opacity = '0'; }, 2400); }
+    } else if (m.type === 'installError') {
+      const b = $('crash-banner');
+      if (b) b.className = 'install-state-banner outdated';
+      if ($('crash-summary')) $('crash-summary').textContent = '⚠ Install / Repair Error: ' + (m.text || 'See log below');
+      document.querySelector('[data-tab="logs"]').click();
+    } else if (m.type === 'urlResult') {
+      if (!m.ok) {
+        document.querySelector('[data-tab="logs"]').click();
+      }
+    } else if (m.type === 'done') {
+      setBusy(false);
+    }
+  });
+
+  post('init');
+})();
+</script>
+</body>
+</html>

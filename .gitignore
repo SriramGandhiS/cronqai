@@ -1,0 +1,17 @@
+bin/
+*.o
+*.log
+
+# Windows build output
+windows/build*/
+windows/dist/
+
+# Local scratch & unrelated folders
+.blarc
+plan.md
+prompt.txt
+cronq-portable.zip
+VIctory-xmem/
+VIctory-xmem-Nvidia/
+tools/
+windows/*.md
