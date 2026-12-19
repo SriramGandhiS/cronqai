@@ -12,8 +12,13 @@
 #include <string>
 #include <vector>
 
+#include "license_gate.h"
+
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "userenv.lib")
+#pragma comment(lib, "wintrust.lib")
 #pragma comment(lib, "wtsapi32.lib")
 
 namespace {
@@ -24,6 +29,7 @@ SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 SERVICE_STATUS g_status{};
 HANDLE g_stopEvent = nullptr;
 HANDLE g_wakeEvent = nullptr;
+HANDLE g_logoffEvent = nullptr;
 
 void EnableDebugPrivilege() {
     HANDLE tok = nullptr;
@@ -133,6 +139,9 @@ void WatchDxTargets(DWORD sessionId, const std::wstring& targetsPath, const std:
         injectedPids.clear();
         return;
     }
+#ifdef NDEBUG
+    if (!cronq::license_gate::VerifyAuthenticodeSignature(dllPath)) return;
+#endif
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return;
 
@@ -230,6 +239,33 @@ bool LaunchUiAccessInSession(DWORD sessionId, const std::wstring& exePath, const
     return true;
 }
 
+bool IsServiceDemandStart() {
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm) return true;
+    SC_HANDLE svc = OpenServiceW(scm, kServiceName, SERVICE_QUERY_CONFIG);
+    bool demand = true;
+    if (svc) {
+        DWORD needed = 0;
+        QueryServiceConfigW(svc, nullptr, 0, &needed);
+        if (needed > 0 && needed <= 65536) {
+            std::vector<BYTE> buf(needed);
+            auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
+            if (QueryServiceConfigW(svc, cfg, needed, &needed)) {
+                demand = (cfg->dwStartType == SERVICE_DEMAND_START);
+            }
+        }
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+    return demand;
+}
+
+bool IsDxHookDisabled(const std::wstring& dir) {
+    std::wstring flag = dir + L"\\dx_hook_disabled.flag";
+    DWORD attr = GetFileAttributesW(flag.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 DWORD WINAPI ServiceCtrlHandler(DWORD ctrl, DWORD eventType, LPVOID, LPVOID) {
     switch (ctrl) {
         case SERVICE_CONTROL_STOP:
@@ -238,7 +274,9 @@ DWORD WINAPI ServiceCtrlHandler(DWORD ctrl, DWORD eventType, LPVOID, LPVOID) {
             if (g_stopEvent) SetEvent(g_stopEvent);
             return NO_ERROR;
         case SERVICE_CONTROL_SESSIONCHANGE:
-            if ((eventType == WTS_SESSION_LOGON || eventType == WTS_SESSION_UNLOCK) && g_wakeEvent) {
+            if (eventType == WTS_SESSION_LOGOFF && g_logoffEvent) {
+                SetEvent(g_logoffEvent);
+            } else if ((eventType == WTS_SESSION_LOGON || eventType == WTS_SESSION_UNLOCK) && g_wakeEvent) {
                 SetEvent(g_wakeEvent);
             }
             return NO_ERROR;
@@ -254,6 +292,7 @@ void RunWatchdog() {
     const std::wstring exePath = dir + L"\\cronqw.exe";
     const std::wstring targetsPath = dir + L"\\dx_targets.txt";
     const std::wstring dllPath = dir + L"\\cronq_dx_hook.dll";
+    const std::string hwid = cronq::license_gate::ComputeHwidHash();
 
     std::set<DWORD> injectedPids;
     HANDLE secProc = nullptr;
@@ -268,12 +307,37 @@ void RunWatchdog() {
     };
 
     while (WaitForSingleObject(g_stopEvent, 0) != WAIT_OBJECT_0) {
+        if (g_logoffEvent && WaitForSingleObject(g_logoffEvent, 0) == WAIT_OBJECT_0) {
+            cronq::license_gate::ClearActiveSession(dir);
+            stopSecondary();
+            injectedPids.clear();
+            if (IsServiceDemandStart()) break;
+        }
+        if (!cronq::license_gate::HasValidActiveSession(hwid, cronq::license_gate::UnixNowUtc(), "", dir)) {
+            stopSecondary();
+            injectedPids.clear();
+            HANDLE waits[3] = {g_stopEvent, g_wakeEvent, g_logoffEvent};
+            DWORD nw = g_logoffEvent ? 3 : 2;
+            DWORD res = WaitForMultipleObjects(nw, waits, FALSE, 2000);
+            if (res == WAIT_OBJECT_0) break;
+            if (res == WAIT_OBJECT_0 + 2) {
+                cronq::license_gate::ClearActiveSession(dir);
+                if (IsServiceDemandStart()) break;
+            }
+            continue;
+        }
         DWORD sessionId = WTSGetActiveConsoleSessionId();
         if (sessionId == 0xFFFFFFFF) {
             stopSecondary();
             injectedPids.clear();
-            HANDLE waits[2] = {g_stopEvent, g_wakeEvent};
-            WaitForMultipleObjects(2, waits, FALSE, 2000);
+            HANDLE waits[3] = {g_stopEvent, g_wakeEvent, g_logoffEvent};
+            DWORD nw = g_logoffEvent ? 3 : 2;
+            DWORD res = WaitForMultipleObjects(nw, waits, FALSE, 2000);
+            if (res == WAIT_OBJECT_0) break;
+            if (res == WAIT_OBJECT_0 + 2) {
+                cronq::license_gate::ClearActiveSession(dir);
+                if (IsServiceDemandStart()) break;
+            }
             continue;
         }
 
@@ -296,17 +360,36 @@ void RunWatchdog() {
 
         bool stopped = false;
         while (true) {
-            HANDLE waits[2] = {g_stopEvent, hProc};
-            DWORD w = WaitForMultipleObjects(2, waits, FALSE, 1000);
+            HANDLE waits[3] = {g_stopEvent, hProc, g_logoffEvent};
+            DWORD nw = g_logoffEvent ? 3 : 2;
+            DWORD w = WaitForMultipleObjects(nw, waits, FALSE, 1000);
             if (w == WAIT_OBJECT_0) {
                 stopped = true;
                 break;
             }
+            if (w == WAIT_OBJECT_0 + 2) {
+                cronq::license_gate::ClearActiveSession(dir);
+                stopSecondary();
+                injectedPids.clear();
+                if (IsServiceDemandStart()) {
+                    stopped = true;
+                    break;
+                }
+                break;
+            }
             if (w == WAIT_OBJECT_0 + 1) break;
 
-            WatchDxTargets(sessionId, targetsPath, dllPath, injectedPids);
+            if (IsDxHookDisabled(dir)) {
+                injectedPids.clear();
+            } else {
+                WatchDxTargets(sessionId, targetsPath, dllPath, injectedPids);
+            }
 
             std::wstring desk = ActiveInputDesktopName();
+            if (!cronq::license_gate::HasValidActiveSession(hwid, cronq::license_gate::UnixNowUtc(), "", dir)) {
+                stopSecondary();
+                break;
+            }
             if (IsCustomAppDesktop(desk)) {
                 if (!secProc || _wcsicmp(secDesktop.c_str(), desk.c_str()) != 0 ||
                     WaitForSingleObject(secProc, 0) == WAIT_OBJECT_0) {
@@ -352,9 +435,11 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     ReportStatus(SERVICE_START_PENDING, NO_ERROR, 3000);
     g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_wakeEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_stopEvent || !g_wakeEvent) {
+    g_logoffEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_stopEvent || !g_wakeEvent || !g_logoffEvent) {
         if (g_stopEvent) CloseHandle(g_stopEvent);
         if (g_wakeEvent) CloseHandle(g_wakeEvent);
+        if (g_logoffEvent) CloseHandle(g_logoffEvent);
         ReportStatus(SERVICE_STOPPED, GetLastError());
         return;
     }
@@ -364,8 +449,10 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 
     CloseHandle(g_stopEvent);
     CloseHandle(g_wakeEvent);
+    CloseHandle(g_logoffEvent);
     g_stopEvent = nullptr;
     g_wakeEvent = nullptr;
+    g_logoffEvent = nullptr;
     ReportStatus(SERVICE_STOPPED);
 }
 

@@ -1,0 +1,22 @@
+{
+    "latest_version":  "1.2.1",
+    "min_version":  "1.0.0",
+    "global_lock":  false,
+    "lock_message":  "Cronq is currently locked for maintenance. Contact Admin for newer keys: iamramm8@gmail.com",
+    "download_url":  "https://github.com/SriramGandhiS/cronqai/releases/download/v1.2.1/cronq-win64.zip",
+    "sha256":  "75d6b3b6b33fae77f7740e1da381b7567f1f489e28321b3eee5d6093b417f50e",
+    "portable_download_url":  "https://github.com/SriramGandhiS/cronqai/releases/download/v1.2.1/cronq-portable-win64.zip",
+    "portable_sha256":  "50c41c832ea9f9c87370effa5e0283b7f0f5d274309e7e261672941536025867",
+    "allowed_keys":  [
+                         "7f6bf0165fec1ee4ba74a8ad392b6f8629e6d846889d602473477bd684250d3e"
+                     ],
+    "revoked_hwids":  [
+
+                      ],
+    "override_hashes":  [
+                            "4881aa61749f2b242a5250d724e7628c86e7af400dde6f123b8019b70eed49bd"
+                        ],
+    "admin_hwids":  [
+                        "a0cee22f859653fa5a5547ee3b6e55f59c383fe44a6b67efe857c9da0b747364"
+                    ]
+}

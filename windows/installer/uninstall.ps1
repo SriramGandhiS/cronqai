@@ -17,7 +17,10 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\Cronq"
 $Exe = Join-Path $InstallDir "cronq.exe"
 
-# Stop running instance
+# Stop running service and instance
+if (Get-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue) {
+    try { Stop-Service -Name 'CronqSvc' -Force -ErrorAction SilentlyContinue } catch {}
+}
 if (Test-Path $Exe) {
     Write-Host "Stopping running Cronq instance..."
     try {

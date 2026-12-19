@@ -209,14 +209,22 @@
       <button class="nav-btn" data-tab="logs"><span>&gt;_ Logs</span></button>
     </nav>
     <div class="sidebar-footer">
-      <span>v1.0.0</span>
+      <span id="ver-lbl">v1.0.0</span>
       <button class="link-btn" id="btn-side-upd">Updates</button>
     </div>
   </aside>
 
   <main class="main">
-    <div style="display:flex;align-items:center;justify-content:flex-end;padding:12px 44px 0;gap:10px;flex-shrink:0">
-      <button id="btn-author-profile" class="btn-sec" style="display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-size:12.5px">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 44px 0;gap:12px;flex-shrink:0">
+      <div id="top-update-banner" class="install-state-banner outdated" style="display:none;flex:1;min-width:0;margin:0;padding:8px 14px">
+        <span id="top-update-text" style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">New update available!</span>
+        <button id="btn-top-update" class="btn-prim blink-cta" style="padding:6px 14px;font-size:12.5px;white-space:nowrap;flex-shrink:0">UPDATE &amp; RESTART</button>
+      </div>
+      <div id="autolaunch-banner" class="install-state-banner" style="display:none;flex:1;min-width:0;margin:0;padding:8px 14px;border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.1)">
+        <span id="autolaunch-text" style="font-size:13px;font-weight:600;color:#86efac">Launching Cronq in 2s...</span>
+        <button id="btn-cancel-autolaunch" class="btn-sec" style="padding:6px 14px;font-size:12.5px;white-space:nowrap;flex-shrink:0">Cancel</button>
+      </div>
+      <button id="btn-author-profile" class="btn-sec" style="display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-size:12.5px;margin-left:auto;flex-shrink:0">
         <span style="width:8px;height:8px;border-radius:50%;background:#f97316;display:inline-block"></span>
         <span>Author: <strong>SriramGandhiS</strong> &middot; github.com/SriramGandhiS ↗</span>
       </button>
@@ -236,6 +244,22 @@
         <div class="install-state-banner" id="state-banner">
           <span id="state-banner-text">Checking installation status...</span>
           <button class="btn-prim" id="btn-banner-action" style="padding:8px 18px;font-size:13.5px;display:none">INSTALL NOW</button>
+        </div>
+
+        <div class="sec-head"><span>License &amp; Access</span></div>
+        <div class="card" id="lic-card">
+          <div class="row" style="padding-top:0">
+            <div>
+              <div class="row-title">Activation Status</div>
+              <div class="row-desc" id="lic-msg">Checking manifest.json &amp; local DPAPI license...</div>
+            </div>
+            <span class="req-pill" id="lic-pill" style="background:rgba(234,179,8,.14);color:#fde68a;border-color:rgba(234,179,8,.35)">Checking...</span>
+          </div>
+          <div class="input-row" id="lic-input-row">
+            <input class="text-in" id="lic-key" type="password" placeholder="Enter CRONQ-XXXX-XXXX-XXXX key or override code">
+            <button class="btn-prim" id="btn-activate" style="padding:10px 18px;font-size:13.5px">ACTIVATE / UNLOCK</button>
+            <button class="btn-sec" id="btn-retry-manifest" style="display:none">Retry</button>
+          </div>
         </div>
 
         <div class="sec-head"><span>Device Profile</span></div>
@@ -263,19 +287,23 @@
           </div>
         </div>
 
-        <div class="sec-head"><span>Core Bundle &amp; Options</span></div>
-        <div class="card">
-          <div class="row">
-            <div><div class="row-title">Auto-Start Watchdog (CronqSvc)</div><div class="row-desc">Runs as SYSTEM with auto-respawn on sign-in</div></div>
-            <span class="req-pill">&#10003; Core · Always On</span>
+        <div class="sec-head" id="core-sec-head"><span>Core Bundle &amp; Options</span></div>
+        <div class="card" id="core-card">
+          <div class="row" id="row-core-svc">
+            <div><div class="row-title">Auto-Start on Windows Boot</div><div class="row-desc" id="svc-start-desc">Off by default — sets CronqSvc to Manual (Demand) until enabled</div></div>
+            <label class="switch"><input type="checkbox" id="chk-autostart"><span class="slider"></span></label>
           </div>
-          <div class="row">
+          <div class="row" id="row-core-autolaunch">
+            <div><div class="row-title">Auto-Launch After Checks</div><div class="row-desc">Rockstar-style: waits 2s with Cancel after checks pass, then launches Cronq &amp; exits</div></div>
+            <label class="switch"><input type="checkbox" id="chk-autolaunch"><span class="slider"></span></label>
+          </div>
+          <div class="row" id="row-core-uia">
             <div><div class="row-title">UIAccess + Trusted Signing</div><div class="row-desc">Automatically signs binaries &amp; enables full overlay capability</div></div>
             <span class="req-pill">&#10003; Core · Always On</span>
           </div>
           <div class="row">
-            <div><div class="row-title">Auto-Update from GitHub on Launch</div><div class="row-desc">Automatically syncs updates from SriramGandhiS/cronqai when newer builds exist</div></div>
-            <label class="switch"><input type="checkbox" id="chk-autoupd" checked><span class="slider"></span></label>
+            <div><div class="row-title">Auto-Install Updates Without Asking</div><div class="row-desc">Off by default — shows a New Update banner with an Update &amp; Restart button</div></div>
+            <label class="switch"><input type="checkbox" id="chk-autoupd"><span class="slider"></span></label>
           </div>
           <div class="row">
             <div><div class="row-title">Desktop &amp; Start Menu Shortcuts</div><div class="row-desc">Creates shortcuts with Cronq Toolkit icon</div></div>
@@ -341,8 +369,26 @@
             </select>
           </div>
           <div class="row">
+            <div><div class="row-title">DX11 Hook Mode</div><div class="row-desc">Auto injects into dx_targets.txt; Off disables hook (default Off in Portable Mode)</div></div>
+            <select class="sel" id="set-dxhook">
+              <option value="auto" selected>Auto</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+          <div class="row">
             <div><div class="row-title">DX11 Auto-Attach Targets (dx_targets.txt)</div><div class="row-desc">Comma-separated .exe names for automatic exclusive-fullscreen hook</div></div>
             <input class="text-in" id="set-dxtargets" style="max-width:260px" placeholder="e.g. game.exe, app.exe">
+          </div>
+        </div>
+
+        <div class="sec-head"><span>Configuration Backup</span></div>
+        <div class="card">
+          <div class="row">
+            <div><div class="row-title">Backup &amp; Restore Config</div><div class="row-desc" id="bak-status">Exports or imports config.ini and dx_targets.txt</div></div>
+            <div style="display:flex;gap:8px">
+              <button class="btn-sec" id="btn-backup-cfg">Backup Config...</button>
+              <button class="btn-sec" id="btn-restore-cfg">Restore Config...</button>
+            </div>
           </div>
         </div>
 
@@ -385,6 +431,22 @@
           <div class="row"><div><div class="row-title">Processor</div><div class="row-desc" id="sys-cpu">--</div></div></div>
           <div class="row"><div><div class="row-title">WebView2 Runtime</div><div class="row-desc" id="sys-wv2">--</div></div></div>
           <div class="row"><div><div class="row-title">Last Installed Build</div><div class="row-desc" id="sys-last">--</div></div></div>
+          <div class="row">
+            <div style="min-width:0;flex:1"><div class="row-title">Device HWID (SHA-256)</div><div class="row-desc" id="sys-hwid" style="font-family:Consolas,monospace;font-size:12px;word-break:break-all;user-select:text">--</div></div>
+            <button class="btn-sec" id="btn-copy-hwid">Copy HWID</button>
+          </div>
+          <div class="row"><div><div class="row-title">Launcher Mode</div><div class="row-desc" id="sys-mode">--</div></div></div>
+        </div>
+        <div class="sec-head"><span>Maintenance &amp; Exit</span></div>
+        <div class="card">
+          <div class="row">
+            <div><div class="row-title">Clean Cache &amp; Logs</div><div class="row-desc" id="clean-status">Removes old logs, snaps &amp; temp update files (preserves config.ini &amp; license.dat)</div></div>
+            <button class="btn-sec" id="btn-clean-cache">Clean Cache &amp; Logs</button>
+          </div>
+          <div class="row">
+            <div><div class="row-title">Safe Exit (Stop Service)</div><div class="row-desc" id="safeexit-status">Clears active session, closes cronqw.exe, and stops CronqSvc cleanly</div></div>
+            <button class="btn-sec" id="btn-safe-exit" style="border-color:rgba(239,68,68,.5);color:#fca5a5">Safe Exit (Stop Service)</button>
+          </div>
         </div>
         <button class="btn-prim" id="btn-autofix">AUTO-FIX ALL ISSUES</button>
       </section>
@@ -394,6 +456,13 @@
         <h1>GitHub Releases &amp; Changelog</h1>
         <div class="subtitle">Repository: https://github.com/SriramGandhiS/cronqai</div>
         <div class="card">
+          <div class="row">
+            <div><div class="row-title">Update Channel</div><div class="row-desc">Stable uses published releases; Beta includes prerelease builds</div></div>
+            <select class="sel" id="set-channel">
+              <option value="stable" selected>Stable</option>
+              <option value="beta">Beta</option>
+            </select>
+          </div>
           <div class="row"><div><div class="row-title">Local Install Timestamp</div><div class="row-desc" id="upd-local">--</div></div></div>
           <div class="row"><div><div class="row-title">Latest GitHub Release / Commit</div><div class="row-desc" id="upd-remote">Checking GitHub...</div></div></div>
           <div class="row"><div><div class="row-title">What Updated (Release Notes / Commit)</div><div class="row-desc" id="upd-msg" style="color:#e4e4e7">--</div></div></div>
@@ -444,6 +513,7 @@
       document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
       btn.classList.add('active');
       $('tab-' + btn.dataset.tab).classList.add('active');
+      if (btn.dataset.tab !== 'setup') cancelAutoLaunch();
     });
   });
   $('btn-side-upd').onclick = () => document.querySelector('[data-tab="updates"]').click();
@@ -456,10 +526,51 @@
     };
   });
 
+  let gateAllowed = false;
+  let updateChecked = false;
+  let updateAvail = false;
+  let hasInstallDir = false;
+  let isJustUpdated = false;
+  let isPortableMode = false;
+  let autoLaunchTimer = null;
+  let autoLaunchTick = null;
+  let autoLaunchCancelled = false;
+
+  function cancelAutoLaunch() {
+    if (autoLaunchTimer) { clearTimeout(autoLaunchTimer); autoLaunchTimer = null; }
+    if (autoLaunchTick) { clearTimeout(autoLaunchTick); autoLaunchTick = null; }
+    autoLaunchCancelled = true;
+    const ab = $('autolaunch-banner');
+    if (ab) ab.style.display = 'none';
+  }
+
+  function maybeTriggerAutoLaunch() {
+    if (autoLaunchCancelled || autoLaunchTimer || isJustUpdated) return;
+    if (!$('chk-autolaunch') || !$('chk-autolaunch').checked) return;
+    if (!gateAllowed || !updateChecked || updateAvail || !hasInstallDir) return;
+    const ab = $('autolaunch-banner');
+    const txt = $('autolaunch-text');
+    if (ab) ab.style.display = 'flex';
+    if (txt) txt.textContent = 'Checks passed — Launching Cronq in 2s...';
+    autoLaunchTick = setTimeout(() => {
+      if (txt && !autoLaunchCancelled) txt.textContent = 'Checks passed — Launching Cronq in 1s...';
+    }, 1000);
+    autoLaunchTimer = setTimeout(() => {
+      autoLaunchTimer = null;
+      if (!autoLaunchCancelled && gateAllowed) {
+        if (txt) txt.textContent = 'Launching Cronq...';
+        post('launch', { dir: collectOpts().dir });
+      }
+    }, 2000);
+  }
+
   function collectOpts() {
     return {
       dir: $('install-dir').value.trim() || 'C:\\Program Files\\Cronq',
-      autoStart: true,
+      autoStart: isPortableMode ? false : ($('chk-autostart') ? $('chk-autostart').checked : false),
+      autoLaunch: $('chk-autolaunch') ? $('chk-autolaunch').checked : false,
+      updateChannel: $('set-channel') ? $('set-channel').value : 'stable',
+      dxHookMode: $('set-dxhook') ? $('set-dxhook').value : (isPortableMode ? 'off' : 'auto'),
       uiAccess: true,
       lowEnd: $('chk-lowend').checked,
       shortcuts: $('chk-shortcuts').checked,
@@ -478,19 +589,39 @@
     };
   }
   function setBusy(busy) {
-    ['btn-install','btn-check-git','btn-launch','btn-upd-now','btn-autofix','btn-browse','btn-find-old','btn-banner-action','btn-save-settings'].forEach(id => {
+    ['btn-install','btn-check-git','btn-launch','btn-upd-now','btn-autofix','btn-browse','btn-find-old','btn-banner-action','btn-save-settings','btn-top-update','btn-backup-cfg','btn-restore-cfg','btn-clean-cache','btn-safe-exit'].forEach(id => {
       if ($(id)) $(id).disabled = busy;
     });
   }
 
   $('btn-browse').onclick = () => post('browse');
   $('btn-find-old').onclick = () => post('detectOld');
-  $('btn-install').onclick = () => { setBusy(true); post('install', collectOpts()); };
-  $('btn-banner-action').onclick = () => { setBusy(true); post($('btn-banner-action').dataset.action || 'install', collectOpts()); };
-  $('btn-autofix').onclick = () => { setBusy(true); post('install', collectOpts()); };
-  $('btn-check-git').onclick = () => { setBusy(true); post('updateGit', { dir: collectOpts().dir }); };
-  $('btn-upd-now').onclick = () => { setBusy(true); post('updateGit', { dir: collectOpts().dir }); };
-  $('btn-launch').onclick = () => post('launch', { dir: collectOpts().dir });
+  $('btn-copy-hwid').onclick = () => post('copyHwid');
+  $('btn-activate').onclick = () => post('activateKey', { key: $('lic-key').value.trim() });
+  $('lic-key').addEventListener('keydown', e => { if (e.key === 'Enter') post('activateKey', { key: $('lic-key').value.trim() }); });
+  $('btn-retry-manifest').onclick = () => post('retryManifest');
+  $('btn-cancel-autolaunch').onclick = () => cancelAutoLaunch();
+  $('btn-backup-cfg').onclick = () => post('backupConfig', { dir: collectOpts().dir });
+  $('btn-restore-cfg').onclick = () => post('restoreConfig', { dir: collectOpts().dir });
+  $('btn-clean-cache').onclick = () => post('cleanCache');
+  $('btn-safe-exit').onclick = () => {
+    cancelAutoLaunch();
+    if ($('safeexit-status')) $('safeexit-status').textContent = 'Clearing session and stopping Cronq / CronqSvc...';
+    post('safeExit', { dir: collectOpts().dir });
+  };
+  $('btn-install').onclick = () => { cancelAutoLaunch(); setBusy(true); post('install', collectOpts()); };
+  $('btn-banner-action').onclick = () => { cancelAutoLaunch(); setBusy(true); post($('btn-banner-action').dataset.action || 'install', collectOpts()); };
+  $('btn-autofix').onclick = () => { cancelAutoLaunch(); setBusy(true); post('install', collectOpts()); };
+  const startUpdate = () => {
+    cancelAutoLaunch();
+    document.querySelector('[data-tab="setup"]').click();
+    setBusy(true);
+    post('updateGit', { dir: collectOpts().dir });
+  };
+  $('btn-check-git').onclick = startUpdate;
+  $('btn-upd-now').onclick = startUpdate;
+  $('btn-top-update').onclick = startUpdate;
+  $('btn-launch').onclick = () => { cancelAutoLaunch(); post('launch', { dir: collectOpts().dir }); };
   $('btn-save-settings').onclick = () => post('saveSettings', collectOpts());
   let saveTimer = null;
   const autoApply = (delay = 0) => {
@@ -511,6 +642,21 @@
     $('op-lbl').textContent = Math.round(parseFloat($('set-opacity').value) * 100) + '%';
     autoApply(120);
   });
+  $('chk-autostart').addEventListener('change', () => {
+    post('setAutoStart', { enabled: $('chk-autostart').checked });
+  });
+  $('chk-autolaunch').addEventListener('change', () => {
+    if (!$('chk-autolaunch').checked) cancelAutoLaunch();
+    autoApply(0);
+  });
+  $('set-channel').addEventListener('change', () => {
+    autoApply(0);
+    post('setChannel', { channel: $('set-channel').value });
+  });
+  $('set-dxhook').addEventListener('change', () => {
+    if ($('set-dxtargets')) $('set-dxtargets').disabled = ($('set-dxhook').value === 'off');
+    autoApply(0);
+  });
   ['chk-lowend','set-corner','set-mode','set-keymode','set-speed','hk-shield'].forEach(id => {
     if ($(id)) $(id).addEventListener('change', () => autoApply(0));
   });
@@ -526,7 +672,41 @@
       $('sys-cpu').textContent = `${m.cpuCores} logical cores`;
       $('sys-wv2').textContent = m.webView2 ? 'Installed & ready' : 'Missing (will auto-install)';
       $('sys-last').textContent = m.lastInstalled;
+      if (m.hwid && $('sys-hwid')) $('sys-hwid').textContent = m.hwid;
+      if ($('sys-mode')) $('sys-mode').textContent = m.portable ? 'Portable / College PC (No-Admin · .\\data\\)' : 'Full Install (Admin · CronqSvc + UIAccess)';
+      isPortableMode = !!m.portable;
+      hasInstallDir = !!m.existingDir;
+      isJustUpdated = !!m.justUpdated;
+      if ($('svc-start-desc')) {
+        $('svc-start-desc').textContent = m.portable
+          ? 'Unavailable in Portable Mode'
+          : ('Off by default — CronqSvc StartupType: ' + (m.svcStartType || 'Manual'));
+      }
+      if ($('row-core-svc')) $('row-core-svc').style.display = m.portable ? 'none' : 'flex';
+      if ($('chk-autostart')) $('chk-autostart').disabled = !!m.portable;
+      if ($('row-core-uia')) $('row-core-uia').style.display = m.portable ? 'none' : 'flex';
+      if (m.portable) {
+        $('btn-install').style.display = 'none';
+        $('install-dir').disabled = true;
+        $('btn-browse').disabled = true;
+        $('btn-find-old').disabled = true;
+      }
       $('upd-local').textContent = m.lastInstalled;
+      if (m.launcherVersion && $('ver-lbl')) $('ver-lbl').textContent = 'v' + m.launcherVersion;
+      if (m.justUpdated) {
+        const box = $('log-box');
+        if (box) { box.textContent += '✓ Updated to v' + (m.launcherVersion || '') + ' and restarted automatically.\n'; box.scrollTop = box.scrollHeight; }
+        $('prog-step').textContent = '✓ Updated to v' + (m.launcherVersion || '') + ' & restarted!';
+        $('prog-pct').textContent = '100%';
+        $('prog-fill').style.width = '100%';
+        const tb = $('top-update-banner');
+        if (tb) {
+          tb.className = 'install-state-banner';
+          tb.style.display = 'flex';
+          $('top-update-text').textContent = '✓ Updated to v' + (m.launcherVersion || '') + ' & restarted!';
+          $('btn-top-update').style.display = 'none';
+        }
+      }
       if (m.existingDir) $('install-dir').value = m.existingDir;
       $('dot-dir').className = 'dot ' + (m.existingDir ? 'ok' : 'warn');
       $('dot-wv2').className = 'dot ' + (m.webView2 ? 'ok' : 'warn');
@@ -583,26 +763,49 @@
     } else if (m.type === 'gitInfo') {
       $('upd-remote').textContent = m.text + (m.sha ? (' (' + m.sha + ')') : '');
       if (m.message) $('upd-msg').textContent = m.message;
+      const tb = $('top-update-banner');
       if (m.updateAvailable) {
+        updateAvail = true;
+        cancelAutoLaunch();
+        const label = m.tag || m.text;
         $('upd-badge').style.display = 'inline-block';
         $('btn-check-git').classList.add('blink-cta');
-        $('btn-check-git').textContent = '↻ UPDATE AVAILABLE!';
-        if ($('chk-autoupd').checked) {
-          setBusy(true);
-          post('updateGit', { dir: collectOpts().dir });
-        } else {
-          const banner = $('state-banner');
-          const bAct = $('btn-banner-action');
-          banner.className = 'install-state-banner outdated';
-          $('state-banner-text').textContent = 'Update available on GitHub (' + m.text + ')';
-          bAct.style.display = 'inline-block';
-          bAct.textContent = 'UPDATE NOW';
-          bAct.dataset.action = 'updateGit';
-          bAct.classList.add('blink-cta');
+        $('btn-check-git').textContent = '↻ UPDATE TO ' + label;
+        if (tb) {
+          tb.className = 'install-state-banner outdated';
+          tb.style.display = 'flex';
+          $('top-update-text').textContent = 'New update available: ' + label + (m.message ? (' — ' + m.message.split('\n')[0]) : '');
+          $('btn-top-update').style.display = 'inline-block';
         }
+        const banner = $('state-banner');
+        const bAct = $('btn-banner-action');
+        banner.className = 'install-state-banner outdated';
+        $('state-banner-text').textContent = 'New release available on GitHub: ' + label;
+        bAct.style.display = 'inline-block';
+        bAct.textContent = 'UPDATE & RESTART';
+        bAct.dataset.action = 'updateGit';
+        bAct.classList.add('blink-cta');
+        if ($('chk-autoupd').checked) {
+          startUpdate();
+        }
+      } else {
+        updateAvail = false;
+        $('upd-badge').style.display = 'none';
+        $('btn-check-git').classList.remove('blink-cta');
+        $('btn-check-git').textContent = '↻ Update from Git';
+        if (tb && $('btn-top-update').style.display !== 'none') tb.style.display = 'none';
       }
+      updateChecked = true;
+      maybeTriggerAutoLaunch();
     } else if (m.type === 'cfg') {
       $('chk-lowend').checked = !!m.lowEnd;
+      if ($('chk-autostart')) $('chk-autostart').checked = !!m.autoStart;
+      if ($('chk-autolaunch')) $('chk-autolaunch').checked = !!m.autoLaunch;
+      if ($('set-channel') && m.updateChannel) $('set-channel').value = m.updateChannel;
+      if ($('set-dxhook') && m.dxHookMode) {
+        $('set-dxhook').value = m.dxHookMode;
+        if ($('set-dxtargets')) $('set-dxtargets').disabled = (m.dxHookMode === 'off');
+      }
       if (m.corner) $('set-corner').value = m.corner;
       if (m.opacity !== undefined && m.opacity !== '') {
         const op = Math.max(0.2, Math.min(1.0, parseFloat(m.opacity) || 1.0));
@@ -619,6 +822,15 @@
       if (m.hkSnap) $('hk-snap').value = m.hkSnap;
       if (m.hkWriter) $('hk-writer').value = m.hkWriter;
       $('hk-shield').checked = m.hkShield !== false;
+      maybeTriggerAutoLaunch();
+    } else if (m.type === 'backupResult') {
+      if ($('bak-status')) $('bak-status').textContent = m.ok ? ('✓ Backup saved: ' + (m.path || '')) : '⚠ Backup failed (see Logs)';
+    } else if (m.type === 'restoreResult') {
+      if ($('bak-status')) $('bak-status').textContent = m.ok ? ('✓ Restored from: ' + (m.path || '')) : '⚠ Restore failed (see Logs)';
+    } else if (m.type === 'cacheCleaned') {
+      if ($('clean-status')) $('clean-status').textContent = m.message || 'Cache cleaned.';
+    } else if (m.type === 'safeExitDone') {
+      if ($('safeexit-status')) $('safeexit-status').textContent = m.message || 'Safe Exit complete.';
     } else if (m.type === 'saved') {
       const pill = $('cfg-saved-pill');
       if (pill) { pill.textContent = '✓ Applied Live'; pill.style.opacity = '1'; setTimeout(() => { pill.style.opacity = '0'; }, 1800); }
@@ -629,6 +841,11 @@
     } else if (m.type === 'saveError') {
       const pill = $('cfg-saved-pill');
       if (pill) { pill.textContent = '⚠ Save Failed'; pill.style.opacity = '1'; setTimeout(() => { pill.style.opacity = '0'; }, 2400); }
+    } else if (m.type === 'autoStartError') {
+      if ($('chk-autostart')) $('chk-autostart').checked = !!m.enabled;
+      if ($('svc-start-desc') && m.message) $('svc-start-desc').textContent = '⚠ ' + m.message;
+      const pill = $('cfg-saved-pill');
+      if (pill) { pill.textContent = '⚠ Auto-Start Failed'; pill.style.opacity = '1'; setTimeout(() => { pill.style.opacity = '0'; }, 2600); }
     } else if (m.type === 'installError') {
       const b = $('crash-banner');
       if (b) b.className = 'install-state-banner outdated';
@@ -638,12 +855,50 @@
       if (!m.ok) {
         document.querySelector('[data-tab="logs"]').click();
       }
+    } else if (m.type === 'hwidCopied') {
+      const b = $('btn-copy-hwid');
+      if (b) { b.textContent = m.ok ? '✓ Copied!' : 'Copy Failed'; setTimeout(() => { b.textContent = 'Copy HWID'; }, 1600); }
+    } else if (m.type === 'gateState') {
+      const pill = $('lic-pill');
+      const msg = $('lic-msg');
+      const retry = $('btn-retry-manifest');
+      const launch = $('btn-launch');
+      if (m.hwid && $('sys-hwid')) $('sys-hwid').textContent = m.hwid;
+      if (msg) msg.textContent = m.message || '';
+      if (retry) retry.style.display = (m.code === 'network_error') ? 'inline-block' : 'none';
+      if (launch) launch.disabled = !m.allowed;
+      if (pill) {
+        if (m.allowed) {
+          let label = '✓ Active';
+          if (m.override) label = '✓ Master Override';
+          else if (m.adminHwid) label = '✓ Admin Device';
+          else if (m.offlineGrace) label = '✓ Offline Grace';
+          else if (m.expiresUtc > 0) {
+            const days = Math.max(0, Math.ceil((m.expiresUtc - Math.floor(Date.now() / 1000)) / 86400));
+            label = '✓ Active · ' + days + 'd left';
+          }
+          pill.textContent = label;
+          pill.style.background = 'rgba(34,197,94,.14)';
+          pill.style.color = '#4ade80';
+          pill.style.borderColor = 'rgba(34,197,94,.35)';
+        } else {
+          pill.textContent = '⚠ Locked (' + m.code + ')';
+          pill.style.background = 'rgba(239,68,68,.14)';
+          pill.style.color = '#f87171';
+          pill.style.borderColor = 'rgba(239,68,68,.35)';
+        }
+      }
+      if (m.allowed && m.override && $('lic-key')) $('lic-key').value = '';
+      gateAllowed = !!m.allowed;
+      if (!gateAllowed) cancelAutoLaunch();
+      else maybeTriggerAutoLaunch();
     } else if (m.type === 'done') {
       setBusy(false);
     }
   });
 
   post('init');
+  setInterval(() => post('checkUpdate'), 600000);
 })();
 </script>
 </body>

@@ -38,9 +38,9 @@ jobs:
       - name: Download frontend gate regression
         run: node frontend/test-download.mjs
       - name: Configure
-        run: cmake -S windows -B windows/build -A x64
+        run: cmake -S windows -B windows/build -A x64 -DCRONQ_UIACCESS=ON -DCRONQ_WEBVIEW2=ON
       - name: Build
-        run: cmake --build windows/build --config Release
+        run: cmake --build windows/build --config Release --target cronq cronqw cronqw_uia cronqsvc cronq_dx_hook CronqLauncher CronqLauncherPortable
       - name: Unit tests
         run: ctest --test-dir windows/build -C Release --output-on-failure
       - name: Installer script regression
@@ -49,6 +49,17 @@ jobs:
         run: pwsh -NoProfile -File windows/tests/purge_test.ps1 -BinDir windows/build/Release
       - name: Stage distribution
         run: pwsh windows/installer/make-dist.ps1
+      - name: Verify no symbols or admin tools packaged
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($z in @('windows/cronq-win64.zip', 'windows/cronq-portable-win64.zip')) {
+            $zip = [IO.Compression.ZipFile]::OpenRead($z)
+            try {
+              $bad = $zip.Entries | Where-Object { $_.FullName -match '\.pdb$' -or $_.FullName -match 'CronqAdmin' }
+              if ($bad) { throw "Forbidden entry in ${z}: $($bad.FullName -join ', ')" }
+            } finally { $zip.Dispose() }
+          }
       - name: Install Inno Setup
         run: choco install innosetup -y
       - name: Build Installer
@@ -67,13 +78,16 @@ jobs:
           path: |
             windows/dist/cronq-setup.exe
             windows/dist/SHA256SUMS.txt
+            windows/cronq-win64.zip
+            windows/cronq-portable-win64.zip
+            windows/manifest.json
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $tag = $env:RELEASE_TAG
           if ($tag -ne "v$((Get-Content windows/VERSION -Raw).Trim())") { throw 'Release tag does not match Windows version' }
-          gh release create $tag windows/dist/cronq-setup.exe windows/dist/SHA256SUMS.txt `
+          gh release create $tag windows/dist/cronq-setup.exe windows/dist/SHA256SUMS.txt windows/cronq-win64.zip windows/cronq-portable-win64.zip windows/manifest.json `
             --title $tag --notes-file "windows/$tag.md" --latest
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release publication failed' }
         env:

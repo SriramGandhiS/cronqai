@@ -12,7 +12,7 @@ Open http://127.0.0.1:5174 in your browser. Double-click **HTTP ERROR 404**, ent
 and select Continue. The code and encrypted URL remain unchanged.
 
 Use `frontend` as the static site directory. The gate unlocks
-`https://github.com/savenXD/Linux-Handy-overlay/releases/latest/download/cronq-setup.exe`.
+`https://github.com/SriramGandhiS/cronqai/releases/latest/download/cronq-setup.exe`.
 Publishing a new non-prerelease GitHub release marked **Latest**, with the installer asset named
 `cronq-setup.exe`, updates the download without redeploying the page or changing its encrypted blob.
 The version in `windows/VERSION`, tag, release notes and installer must agree. The Windows workflow

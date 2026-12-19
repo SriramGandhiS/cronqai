@@ -64,6 +64,7 @@ set(CORE_SOURCES
     src/snap_logic.cpp
     src/live_turn_logic.cpp
     src/auth_gate.cpp
+    src/license_gate.cpp
     src/purge.cpp
     src/purge_logic.cpp
     src/update.cpp
@@ -72,8 +73,12 @@ set(CORE_SOURCES
 
 add_library(cronq_core STATIC ${CORE_SOURCES})
 target_include_directories(cronq_core PUBLIC src "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(cronq_core PUBLIC user32 gdi32 dwmapi shell32 advapi32 ole32 oleaut32 wtsapi32 windowscodecs winhttp bcrypt d3d11 dxgi dxguid runtimeobject)
+target_link_libraries(cronq_core PUBLIC user32 gdi32 dwmapi shell32 advapi32 ole32 oleaut32 wtsapi32 windowscodecs winhttp bcrypt crypt32 wintrust d3d11 dxgi dxguid runtimeobject)
 target_compile_definitions(cronq_core PUBLIC UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+set(CRONQ_MASTER_OVERRIDE_HASH "" CACHE STRING "Optional rotated SHA-256 hex for offline master override")
+if(CRONQ_MASTER_OVERRIDE_HASH)
+    target_compile_definitions(cronq_core PUBLIC "CRONQ_MASTER_OVERRIDE_HASH=\"${CRONQ_MASTER_OVERRIDE_HASH}\"")
+endif()
 
 # cronq.exe  - console build: the command line tool.
 add_executable(cronq src/main.cpp)
@@ -85,8 +90,26 @@ add_executable(cronqw WIN32 src/main.cpp)
 target_link_libraries(cronqw PRIVATE cronq_core)
 
 if(MSVC)
-    foreach(t cronq_core cronq cronqw)
-        target_compile_options(${t} PRIVATE /W3 /utf-8 /permissive-)
+    set(CRONQ_MSVC_HARDEN_COMPILE
+        "$<$<CONFIG:Release>:/O2>"
+        "$<$<CONFIG:Release>:/GL>"
+        "$<$<CONFIG:Release>:/Gy>"
+        "$<$<CONFIG:Release>:/GS>"
+        "$<$<CONFIG:Release>:/guard:cf>"
+        "$<$<CONFIG:Release>:/GR->"
+    )
+    set(CRONQ_MSVC_HARDEN_LINK
+        "$<$<CONFIG:Release>:/LTCG>"
+        "$<$<CONFIG:Release>:/OPT:REF>"
+        "$<$<CONFIG:Release>:/OPT:ICF>"
+        "$<$<CONFIG:Release>:/DYNAMICBASE>"
+        "$<$<CONFIG:Release>:/NXCOMPAT>"
+        "$<$<CONFIG:Release>:/GUARD:CF>"
+    )
+    target_compile_options(cronq_core PRIVATE /W3 /utf-8 /permissive- ${CRONQ_MSVC_HARDEN_COMPILE})
+    foreach(t cronq cronqw)
+        target_compile_options(${t} PRIVATE /W3 /utf-8 /permissive- ${CRONQ_MSVC_HARDEN_COMPILE})
+        target_link_options(${t} PRIVATE ${CRONQ_MSVC_HARDEN_LINK})
     endforeach()
     # main() is the entry point of the windowless build too.
     set_target_properties(cronqw PROPERTIES LINK_FLAGS "/ENTRY:mainCRTStartup")
@@ -160,8 +183,8 @@ if(CRONQ_UIACCESS)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WEBVIEW2_LOADER_DLL}" "$<TARGET_FILE_DIR:cronqw_uia>")
     endif()
     if(MSVC)
-        target_compile_options(cronqw_uia PRIVATE /W3 /utf-8 /permissive-)
-        target_link_options(cronqw_uia PRIVATE /ENTRY:mainCRTStartup /MANIFEST:EMBED /MANIFESTUAC:NO
+        target_compile_options(cronqw_uia PRIVATE /W3 /utf-8 /permissive- ${CRONQ_MSVC_HARDEN_COMPILE})
+        target_link_options(cronqw_uia PRIVATE ${CRONQ_MSVC_HARDEN_LINK} /ENTRY:mainCRTStartup /MANIFEST:EMBED /MANIFESTUAC:NO
             "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/installer/cronqw-uia.manifest")
     else()
         enable_language(RC)
@@ -172,9 +195,13 @@ if(CRONQ_UIACCESS)
     endif()
 endif()
 
-add_executable(cronqsvc src/service.cpp)
+add_executable(cronqsvc src/service.cpp src/license_gate.cpp src/jsonlite.cpp)
+target_include_directories(cronqsvc PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(cronqsvc PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(cronqsvc PRIVATE advapi32 bcrypt crypt32 userenv wintrust wtsapi32)
 if(MSVC)
-    target_compile_options(cronqsvc PRIVATE /W3 /utf-8 /permissive-)
+    target_compile_options(cronqsvc PRIVATE /W3 /utf-8 /permissive- ${CRONQ_MSVC_HARDEN_COMPILE})
+    target_link_options(cronqsvc PRIVATE ${CRONQ_MSVC_HARDEN_LINK})
 else()
     target_compile_options(cronqsvc PRIVATE -Wall -Wextra)
     target_link_options(cronqsvc PRIVATE -static -municode)
@@ -183,7 +210,8 @@ endif()
 add_library(cronq_dx_hook SHARED src/dx_hook.cpp)
 set_target_properties(cronq_dx_hook PROPERTIES PREFIX "")
 if(MSVC)
-    target_compile_options(cronq_dx_hook PRIVATE /W3 /utf-8 /permissive-)
+    target_compile_options(cronq_dx_hook PRIVATE /W3 /utf-8 /permissive- ${CRONQ_MSVC_HARDEN_COMPILE})
+    target_link_options(cronq_dx_hook PRIVATE ${CRONQ_MSVC_HARDEN_LINK})
 else()
     target_compile_options(cronq_dx_hook PRIVATE -Wall -Wextra)
     target_link_libraries(cronq_dx_hook PRIVATE d3d11 dxgi)
@@ -200,17 +228,36 @@ else()
 endif()
 add_test(NAME hardening_test COMMAND hardening_test)
 
-add_executable(CronqLauncher WIN32 src/launcher.cpp src/jsonlite.cpp src/launcher.rc)
-target_include_directories(CronqLauncher PRIVATE src "${WEBVIEW2_INCLUDE_DIR}")
+add_executable(CronqLauncher WIN32 src/launcher.cpp src/jsonlite.cpp src/license_gate.cpp src/launcher.rc)
+target_include_directories(CronqLauncher PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" "${WEBVIEW2_INCLUDE_DIR}")
 target_compile_definitions(CronqLauncher PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
-target_link_libraries(CronqLauncher PRIVATE dwmapi)
+if(CRONQ_MASTER_OVERRIDE_HASH)
+    target_compile_definitions(CronqLauncher PRIVATE "CRONQ_MASTER_OVERRIDE_HASH=\"${CRONQ_MASTER_OVERRIDE_HASH}\"")
+endif()
+target_link_libraries(CronqLauncher PRIVATE comdlg32 dwmapi bcrypt crypt32 wintrust)
 add_dependencies(CronqLauncher cronq_ui)
 if(MSVC)
-    target_compile_options(CronqLauncher PRIVATE /W3 /utf-8 /permissive-)
-    target_link_options(CronqLauncher PRIVATE "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
+    target_compile_options(CronqLauncher PRIVATE /W3 /utf-8 /permissive- ${CRONQ_MSVC_HARDEN_COMPILE})
+    target_link_options(CronqLauncher PRIVATE ${CRONQ_MSVC_HARDEN_LINK} "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
 else()
     target_compile_options(CronqLauncher PRIVATE -Wall -Wextra)
     target_link_options(CronqLauncher PRIVATE -static -municode)
+endif()
+
+add_executable(CronqLauncherPortable WIN32 src/launcher.cpp src/jsonlite.cpp src/license_gate.cpp src/launcher.rc)
+target_include_directories(CronqLauncherPortable PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" "${WEBVIEW2_INCLUDE_DIR}")
+target_compile_definitions(CronqLauncherPortable PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+if(CRONQ_MASTER_OVERRIDE_HASH)
+    target_compile_definitions(CronqLauncherPortable PRIVATE "CRONQ_MASTER_OVERRIDE_HASH=\"${CRONQ_MASTER_OVERRIDE_HASH}\"")
+endif()
+target_link_libraries(CronqLauncherPortable PRIVATE comdlg32 dwmapi bcrypt crypt32 wintrust)
+add_dependencies(CronqLauncherPortable cronq_ui)
+if(MSVC)
+    target_compile_options(CronqLauncherPortable PRIVATE /W3 /utf-8 /permissive- ${CRONQ_MSVC_HARDEN_COMPILE})
+    target_link_options(CronqLauncherPortable PRIVATE ${CRONQ_MSVC_HARDEN_LINK} "/MANIFESTUAC:level='asInvoker' uiAccess='false'")
+else()
+    target_compile_options(CronqLauncherPortable PRIVATE -Wall -Wextra)
+    target_link_options(CronqLauncherPortable PRIVATE -static -municode)
 endif()
 
 add_executable(runtime_test tests/runtime_test.cpp)
@@ -227,17 +274,22 @@ if(Python3_Interpreter_FOUND)
 endif()
 add_executable(config_test tests/config_test.cpp)
 target_link_libraries(config_test PRIVATE cronq_core)
+if(MSVC)
+    target_compile_options(config_test PRIVATE /W3 /utf-8 /permissive- "$<$<CONFIG:Release>:/GR->")
+    target_link_options(config_test PRIVATE "$<$<CONFIG:Release>:/LTCG>")
+endif()
 set(CRONQ_FIXTURE "${CMAKE_CURRENT_SOURCE_DIR}/../shared/fixtures/config_defaults.ini")
 if(CMAKE_CROSSCOMPILING AND NOT CMAKE_HOST_WIN32)
     set(CRONQ_FIXTURE "Z:${CRONQ_FIXTURE}")
 endif()
 add_test(NAME config_parser COMMAND config_test "${CRONQ_FIXTURE}")
 
-foreach(t god_copy_protocol_test capture_logic_test browser_logic_test jsonlite_test log_rotate_test geometry_test ghost_logic_test snap_logic_test ini_writer_test key_translate_test input_logic_test lock_logic_test theme_logic_test image_logic_test image_codec_test crash_report_test recovery_logic_test purge_logic_test update_logic_test live_logic_test)
+foreach(t god_copy_protocol_test capture_logic_test browser_logic_test jsonlite_test log_rotate_test geometry_test ghost_logic_test snap_logic_test ini_writer_test key_translate_test input_logic_test lock_logic_test theme_logic_test image_logic_test image_codec_test crash_report_test recovery_logic_test purge_logic_test update_logic_test live_logic_test license_gate_test)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE cronq_core)
     if(MSVC)
-        target_compile_options(${t} PRIVATE /W3 /utf-8 /permissive-)
+        target_compile_options(${t} PRIVATE /W3 /utf-8 /permissive- "$<$<CONFIG:Release>:/GR->")
+        target_link_options(${t} PRIVATE "$<$<CONFIG:Release>:/LTCG>")
     else()
         target_compile_options(${t} PRIVATE -Wall -Wextra)
     endif()
@@ -247,7 +299,8 @@ endforeach()
 add_executable(parity_config_test tests/parity_config_test.cpp)
 target_link_libraries(parity_config_test PRIVATE cronq_core)
 if(MSVC)
-    target_compile_options(parity_config_test PRIVATE /W3 /utf-8 /permissive-)
+    target_compile_options(parity_config_test PRIVATE /W3 /utf-8 /permissive- "$<$<CONFIG:Release>:/GR->")
+    target_link_options(parity_config_test PRIVATE "$<$<CONFIG:Release>:/LTCG>")
 else()
     target_compile_options(parity_config_test PRIVATE -Wall -Wextra)
 endif()

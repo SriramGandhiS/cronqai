@@ -18,6 +18,8 @@
 #include "hotkey.h"
 #include "input.h"
 #include "ipc.h"
+#include "license_gate.h"
+#include "obf_str.h"
 #include "overlay.h"
 #include "raise.h"
 #include "snap.h"
@@ -574,6 +576,12 @@ int RunCli(const std::vector<std::string>& args) {
                 fprintf(stderr, "Error: cronq_dx_hook.dll not found next to cronq.exe.\n");
                 return 1;
             }
+#ifdef NDEBUG
+            if (!license_gate::VerifyAuthenticodeSignature(dll)) {
+                fprintf(stderr, "Error: cronq_dx_hook.dll signature verification failed.\n");
+                return 1;
+            }
+#endif
             HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
                                       PROCESS_VM_WRITE | PROCESS_VM_READ, FALSE, pid);
             if (!proc) {
@@ -667,6 +675,55 @@ int RunCli(const std::vector<std::string>& args) {
 
 }  // namespace
 
+#ifndef CRONQ_CONSOLE
+bool EnforceLauncherGate(const std::vector<std::string>& args) {
+#ifdef NDEBUG
+    if (license_gate::IsDebuggerAttached()) {
+        LogErr("AUTH", "Launch blocked (debugger detected).");
+        return false;
+    }
+    const std::wstring hookDll = license_gate::SelfDir() + L"\\cronq_dx_hook.dll";
+    if (GetFileAttributesW(hookDll.c_str()) != INVALID_FILE_ATTRIBUTES &&
+        !license_gate::VerifyAuthenticodeSignature(hookDll)) {
+        LogErr("AUTH", "Signature verification failed for cronq_dx_hook.dll.");
+        return false;
+    }
+#endif
+    const std::string tokPrefix = OBF_STR("--launch-token=");
+    std::string token;
+    for (const auto& a : args) {
+        if (a.rfind(tokPrefix, 0) == 0) {
+            token = a.substr(tokPrefix.size());
+            break;
+        }
+    }
+    const std::string hwid = license_gate::ComputeHwidHash();
+    const int64_t nowUtc = license_gate::UnixNowUtc();
+    if (!token.empty()) {
+        if (license_gate::ConsumeLaunchToken(token, hwid, nowUtc)) {
+            if (!license_gate::HasValidActiveSession(hwid, nowUtc, kVersion)) {
+                license_gate::WriteActiveSession(hwid, nowUtc, license_gate::kActiveSessionTtlSeconds, false, "");
+            }
+            Log("AUTH", "Launch token verified.");
+            return true;
+        }
+        LogErr("AUTH", "Rejected invalid/expired/replayed launch token.");
+    } else if (license_gate::HasValidActiveSession(hwid, nowUtc, kVersion)) {
+        return true;
+    }
+    const std::wstring selfDir = license_gate::SelfDir();
+    const std::wstring launcher = selfDir + L"\\CronqLauncher.exe";
+    if (GetFileAttributesW(launcher.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        ShellExecuteW(nullptr, L"open", launcher.c_str(), nullptr, selfDir.c_str(), SW_SHOWNORMAL);
+        return false;
+    }
+    MessageBoxW(nullptr,
+                L"Please launch Cronq through CronqLauncher.exe.\nDirect execution is disabled.\n\nContact Admin for keys: iamramm8@gmail.com",
+                L"Cronq Launcher Required", MB_ICONINFORMATION | MB_OK);
+    return false;
+}
+#endif
+
 int main() {
 #ifdef CRONQ_UIACCESS
     browser::SetCompositionHosting(true);
@@ -689,6 +746,14 @@ int main() {
         const DWORD parent = args.size() >= 3 ? static_cast<DWORD>(strtoul(args[2].c_str(), nullptr, 10)) : 0;
         return purge::Run(Widen(args[1]), parent, args[0] == "--purge-dry-run");
     }
+
+#ifndef CRONQ_CONSOLE
+    if (!EnforceLauncherGate(args)) return ERROR_ACCESS_DENIED;
+    const std::string tokPrefix = OBF_STR("--launch-token=");
+    args.erase(std::remove_if(args.begin(), args.end(),
+                              [&tokPrefix](const std::string& s) { return s.rfind(tokPrefix, 0) == 0; }),
+               args.end());
+#endif
 
     for (size_t i = 0; i < args.size(); i++) {
         if (args[i] == "--supervise") {

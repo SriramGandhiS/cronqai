@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <commdlg.h>
 #include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -19,22 +20,32 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "jsonlite.h"
+#include "license_gate.h"
+#include "obf_str.h"
+#include "version.h"
 #include "webview2_include.h"
 
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "wintrust.lib")
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
+
+namespace lg = cronq::license_gate;
 
 constexpr wchar_t kClassName[] = L"CronqLauncherWnd";
 constexpr UINT WM_LAUNCHER_JSON = WM_APP + 201;
@@ -47,6 +58,7 @@ struct SystemInfo {
     bool webView2Installed = false;
     bool isAdmin = false;
     bool svcRunning = false;
+    std::string svcStartType = "Missing";
     std::wstring existingDir;
     std::wstring lastInstalledTime;
 };
@@ -57,7 +69,28 @@ ComPtr<ICoreWebView2Controller> g_controller;
 ComPtr<ICoreWebView2> g_webview;
 SystemInfo g_sys{};
 std::atomic<bool> g_busy{false};
+std::atomic<bool> g_shuttingDown{false};
+std::atomic<int> g_activeWorkers{0};
+bool g_justUpdated = false;
 ULONGLONG g_startTick = 0;
+std::mutex g_stateMu;
+std::string g_hwid;
+lg::Manifest g_manifest{};
+bool g_manifestFetched = false;
+int64_t g_lastServerUtc = 0;
+lg::GateResult g_gate{};
+std::string g_lastOverrideHash;
+
+void SpawnWorker(std::function<void()> fn) {
+    if (g_shuttingDown.load()) return;
+    g_activeWorkers.fetch_add(1);
+    std::thread([f = std::move(fn)]() {
+        struct Guard {
+            ~Guard() { g_activeWorkers.fetch_sub(1); }
+        } guard;
+        if (!g_shuttingDown.load()) f();
+    }).detach();
+}
 
 template <typename Interface, typename... Args>
 class Handler : public Interface {
@@ -116,12 +149,43 @@ std::string JsonEscape(const std::string& s) {
 }
 
 void SendJsonToUi(const std::string& json) {
-    if (!g_hwnd) return;
+    if (g_shuttingDown.load() || !g_hwnd) return;
     auto* p = new std::wstring(Widen(json));
-    PostMessageW(g_hwnd, WM_LAUNCHER_JSON, 0, reinterpret_cast<LPARAM>(p));
+    if (!PostMessageW(g_hwnd, WM_LAUNCHER_JSON, 0, reinterpret_cast<LPARAM>(p))) {
+        delete p;
+    }
+}
+
+std::wstring LauncherDataDir() {
+    if (lg::IsPortableMode()) return lg::PortableDataDir();
+    wchar_t localApp[MAX_PATH]{};
+    GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+    std::wstring dir = std::wstring(localApp) + L"\\cronq";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir;
+}
+
+std::wstring LauncherLogPath() {
+    return LauncherDataDir() + L"\\launcher.log";
+}
+
+void AppendLauncherLog(const std::wstring& msg) {
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char prefix[32];
+    snprintf(prefix, sizeof(prefix), "[%02d:%02d:%02d] ", t.wHour, t.wMinute, t.wSecond);
+    std::string line = std::string(prefix) + Narrow(msg) + "\n";
+    static std::mutex logMu;
+    std::lock_guard<std::mutex> lk(logMu);
+    std::ofstream out(LauncherLogPath(), std::ios::app | std::ios::binary);
+    if (out.is_open()) {
+        out.write(line.data(), static_cast<std::streamsize>(line.size()));
+        out.flush();
+    }
 }
 
 void PostLog(const std::wstring& msg) {
+    AppendLauncherLog(msg);
     SendJsonToUi("{\"type\":\"log\",\"text\":\"" + JsonEscape(Narrow(msg)) + "\"}");
 }
 
@@ -141,13 +205,28 @@ void PostProgress(int pct, const std::wstring& step) {
     SendJsonToUi(buf);
 }
 
-std::wstring SelfDir() {
-    wchar_t buf[32768];
-    DWORD n = GetModuleFileNameW(nullptr, buf, 32768);
-    if (!n || n >= 32768) return L"";
-    std::wstring s(buf, n);
-    size_t slash = s.find_last_of(L"\\/");
-    return slash == std::wstring::npos ? L"" : s.substr(0, slash);
+std::wstring SelfExePath() { return lg::SelfExePath(); }
+std::wstring SelfDir() { return lg::SelfDir(); }
+
+int CompareSemver(const std::string& aRaw, const std::string& bRaw) {
+    return lg::CompareSemver(aRaw, bRaw);
+}
+
+bool FilesAreEqual(const std::wstring& a, const std::wstring& b) {
+    std::ifstream fa(a, std::ios::binary | std::ios::ate);
+    std::ifstream fb(b, std::ios::binary | std::ios::ate);
+    if (!fa.is_open() || !fb.is_open()) return false;
+    if (fa.tellg() != fb.tellg()) return false;
+    fa.seekg(0); fb.seekg(0);
+    char ba[16384], bb[16384];
+    while (fa && fb) {
+        fa.read(ba, sizeof(ba));
+        fb.read(bb, sizeof(bb));
+        auto na = fa.gcount(), nb = fb.gcount();
+        if (na != nb) return false;
+        if (na > 0 && memcmp(ba, bb, static_cast<size_t>(na)) != 0) return false;
+    }
+    return true;
 }
 
 bool FileExists(const std::wstring& path) {
@@ -207,6 +286,90 @@ bool CheckCronqSvcRunning() {
     return running;
 }
 
+std::string CheckCronqSvcStartType() {
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm) return "Missing";
+    SC_HANDLE svc = OpenServiceW(scm, L"CronqSvc", SERVICE_QUERY_CONFIG);
+    std::string result = "Missing";
+    if (svc) {
+        DWORD needed = 0;
+        QueryServiceConfigW(svc, nullptr, 0, &needed);
+        if (needed > 0 && needed <= 65536) {
+            std::vector<BYTE> buf(needed);
+            auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
+            if (QueryServiceConfigW(svc, cfg, needed, &needed)) {
+                if (cfg->dwStartType == SERVICE_AUTO_START) result = "Automatic";
+                else if (cfg->dwStartType == SERVICE_DEMAND_START) result = "Manual";
+                else if (cfg->dwStartType == SERVICE_DISABLED) result = "Disabled";
+                else result = "Other";
+            }
+        }
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+    return result;
+}
+
+void RemoveAutoStartEntries() {
+    const wchar_t* runPath = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        HKEY hk = nullptr;
+        if (RegOpenKeyExW(root, runPath, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+            RegDeleteValueW(hk, L"Cronq");
+            RegDeleteValueW(hk, L"CronqLauncher");
+            RegCloseKey(hk);
+        }
+    }
+    wchar_t appData[MAX_PATH]{}, progData[MAX_PATH]{};
+    GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+    GetEnvironmentVariableW(L"ProgramData", progData, MAX_PATH);
+    std::vector<std::wstring> dirs;
+    if (appData[0]) dirs.push_back(std::wstring(appData) + L"\\Microsoft\\Windows\\Start Menu\\Programs\\Startup");
+    if (progData[0]) dirs.push_back(std::wstring(progData) + L"\\Microsoft\\Windows\\Start Menu\\Programs\\Startup");
+    for (const auto& d : dirs) {
+        for (const wchar_t* lnk : {L"\\Cronq.lnk", L"\\CronqLauncher.lnk", L"\\SRIRAMGANDHI'S TOOLKIT.lnk"}) {
+            DeleteFileW((d + lnk).c_str());
+        }
+    }
+}
+
+bool ApplyAutoStartPolicy(bool autoStart) {
+    if (lg::IsPortableMode()) return true;
+    bool svcOk = true;
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (scm) {
+        SC_HANDLE svc = OpenServiceW(scm, L"CronqSvc", SERVICE_CHANGE_CONFIG);
+        if (svc) {
+            DWORD mode = autoStart ? SERVICE_AUTO_START : SERVICE_DEMAND_START;
+            if (!ChangeServiceConfigW(svc, SERVICE_NO_CHANGE, mode, SERVICE_NO_CHANGE,
+                                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)) {
+                PostLog(L"[AUTOSTART] WARN: ChangeServiceConfigW failed (err=" + std::to_wstring(GetLastError()) + L").");
+                svcOk = false;
+            } else {
+                PostLog(std::wstring(L"[AUTOSTART] CronqSvc StartupType set to ") + (autoStart ? L"Automatic." : L"Manual."));
+            }
+            CloseServiceHandle(svc);
+        }
+        CloseServiceHandle(scm);
+    }
+    if (!autoStart) {
+        RemoveAutoStartEntries();
+        PostLog(L"[AUTOSTART] Disabled — removed Run registry entries and Startup shortcuts.");
+    }
+    return svcOk;
+}
+
+void ApplyDxHookFlag(const std::wstring& installDir, const std::string& dxHookMode) {
+    if (lg::IsPortableMode() || installDir.empty() || !DirExists(installDir)) return;
+    std::wstring flagPath = installDir + L"\\dx_hook_disabled.flag";
+    if (dxHookMode == "off") {
+        std::ofstream f(flagPath, std::ios::trunc | std::ios::binary);
+        if (f.is_open()) f << "off\n";
+    } else {
+        DeleteFileW(flagPath.c_str());
+    }
+}
+
 std::wstring FormatFileTimeStr(const std::wstring& path) {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return L"Not installed";
@@ -232,8 +395,12 @@ void ProbeSystem() {
     g_sys.webView2Installed = CheckWebView2();
     g_sys.isAdmin = CheckAdmin();
     g_sys.svcRunning = CheckCronqSvcRunning();
+    g_sys.svcStartType = lg::IsPortableMode() ? "Portable" : CheckCronqSvcStartType();
 
-    if (FileExists(L"C:\\Program Files\\Cronq\\cronqw.exe")) {
+    if (lg::IsPortableMode()) {
+        g_sys.existingDir = SelfDir();
+        g_sys.lastInstalledTime = FormatFileTimeStr(SelfDir() + L"\\cronqw.exe");
+    } else if (FileExists(L"C:\\Program Files\\Cronq\\cronqw.exe")) {
         g_sys.existingDir = L"C:\\Program Files\\Cronq";
         g_sys.lastInstalledTime = FormatFileTimeStr(L"C:\\Program Files\\Cronq\\cronqw.exe");
     } else {
@@ -252,19 +419,25 @@ void ProbeSystem() {
 
 void SendSysInfo() {
     ProbeSystem();
-    char buf[1024];
-    snprintf(buf, sizeof(buf),
-             "{\"type\":\"sys\",\"totalRamGb\":%.1f,\"freeRamGb\":%.1f,\"cpuCores\":%lu,"
-             "\"lowEnd\":%s,\"webView2\":%s,\"isAdmin\":%s,\"svcRunning\":%s,"
-             "\"existingDir\":\"%s\",\"lastInstalled\":\"%s\"}",
-             g_sys.totalRamGb, g_sys.freeRamGb, static_cast<unsigned long>(g_sys.cpuCores),
-             g_sys.lowEndRecommended ? "true" : "false",
-             g_sys.webView2Installed ? "true" : "false",
-             g_sys.isAdmin ? "true" : "false",
-             g_sys.svcRunning ? "true" : "false",
-             JsonEscape(Narrow(g_sys.existingDir)).c_str(),
-             JsonEscape(Narrow(g_sys.lastInstalledTime)).c_str());
-    SendJsonToUi(buf);
+    if (g_hwid.empty()) g_hwid = lg::ComputeHwidHash();
+    const bool portable = lg::IsPortableMode();
+    std::string out = "{\"type\":\"sys\",\"totalRamGb\":";
+    char num[64];
+    snprintf(num, sizeof(num), "%.1f,\"freeRamGb\":%.1f,\"cpuCores\":%lu",
+             g_sys.totalRamGb, g_sys.freeRamGb, static_cast<unsigned long>(g_sys.cpuCores));
+    out += num;
+    out += std::string(",\"lowEnd\":") + (g_sys.lowEndRecommended ? "true" : "false") +
+           ",\"webView2\":" + (g_sys.webView2Installed ? "true" : "false") +
+           ",\"isAdmin\":" + (g_sys.isAdmin ? "true" : "false") +
+           ",\"svcRunning\":" + (g_sys.svcRunning ? "true" : "false") +
+           ",\"svcStartType\":\"" + JsonEscape(g_sys.svcStartType) +
+           "\",\"portable\":" + (portable ? "true" : "false") +
+           ",\"hwid\":\"" + JsonEscape(g_hwid) +
+           "\",\"existingDir\":\"" + JsonEscape(Narrow(g_sys.existingDir)) +
+           "\",\"lastInstalled\":\"" + JsonEscape(Narrow(g_sys.lastInstalledTime)) +
+           "\",\"launcherVersion\":\"" + JsonEscape(CRONQ_VERSION) +
+           "\",\"justUpdated\":" + (g_justUpdated ? "true" : "false") + "}";
+    SendJsonToUi(out);
 }
 
 DWORD RunProcessWait(const std::wstring& exe, const std::wstring& args) {
@@ -399,12 +572,19 @@ bool ExtractJsonString(const std::string& body, const std::string& key, size_t s
 struct GitCommitInfo {
     bool ok = false;
     bool isRelease = false;
+    bool fromManifest = false;
     std::string tag;
     std::string sha;
     std::string date;
     std::string message;
     std::string zipUrl;
+    std::string assetDigest;
 };
+
+std::string ReleaseKey(const GitCommitInfo& info) {
+    if (!info.isRelease) return info.sha;
+    return info.tag + "|" + info.assetDigest;
+}
 
 GitCommitInfo ParseGitHubCommitJson(const std::string& body) {
     GitCommitInfo info;
@@ -425,7 +605,7 @@ GitCommitInfo ParseGitHubCommitJson(const std::string& body) {
     return info;
 }
 
-GitCommitInfo ParseGitHubReleaseJson(const std::string& body) {
+GitCommitInfo ParseGitHubReleaseJson(const std::string& body, bool wantPortable = lg::IsPortableMode()) {
     GitCommitInfo info;
     if (body.empty()) return info;
     ExtractJsonString(body, "tag_name", 0, &info.tag);
@@ -442,8 +622,18 @@ GitCommitInfo ParseGitHubReleaseJson(const std::string& body) {
             if (ExtractJsonString(body, "browser_download_url", found, &url)) {
                 size_t q = url.find('?');
                 std::string check = (q == std::string::npos) ? url : url.substr(0, q);
-                if (check.size() >= 4 && _stricmp(check.c_str() + check.size() - 4, ".zip") == 0) {
+                std::string low = check;
+                std::transform(low.begin(), low.end(), low.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                bool isZip = (low.size() >= 4 && low.compare(low.size() - 4, 4, ".zip") == 0);
+                size_t slash = low.find_last_of('/');
+                std::string fname = (slash == std::string::npos) ? low : low.substr(slash + 1);
+                bool isPortableAsset = (fname.find("portable") != std::string::npos);
+                if (isZip && (wantPortable ? isPortableAsset : !isPortableAsset)) {
                     info.zipUrl = url;
+                    size_t objStart = body.rfind('{', found);
+                    if (objStart == std::string::npos) objStart = assetsPos;
+                    ExtractJsonString(body, "digest", objStart, &info.assetDigest);
                     break;
                 }
             }
@@ -458,9 +648,10 @@ GitCommitInfo ParseGitHubReleaseJson(const std::string& body) {
     return info;
 }
 
-bool HttpGetToBuffer(const std::wstring& fullUrl, std::string* outBody, DWORD* outStatus) {
+bool HttpGetToBuffer(const std::wstring& fullUrl, std::string* outBody, DWORD* outStatus, std::string* outDateHeader = nullptr) {
     if (outBody) outBody->clear();
     if (outStatus) *outStatus = 0;
+    if (outDateHeader) outDateHeader->clear();
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
     wchar_t host[256]{}, path[2048]{}, extra[1024]{};
@@ -473,6 +664,8 @@ bool HttpGetToBuffer(const std::wstring& fullUrl, std::string* outBody, DWORD* o
     HINTERNET ses = WinHttpOpen(L"CronqLauncher/1.0.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) return false;
+    DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls));
     WinHttpSetTimeouts(ses, 5000, 5000, 10000, 15000);
     DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(ses, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
@@ -483,13 +676,21 @@ bool HttpGetToBuffer(const std::wstring& fullUrl, std::string* outBody, DWORD* o
         HINTERNET req = WinHttpOpenRequest(con, L"GET", reqPath.c_str(), nullptr,
                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
         if (req) {
-            WinHttpAddRequestHeaders(req, L"User-Agent: CronqLauncher/1.0.0\r\nAccept: application/vnd.github+json\r\n", -1L, WINHTTP_ADDREQ_FLAG_ADD);
+            WinHttpAddRequestHeaders(req, L"User-Agent: CronqLauncher/1.0.0\r\nAccept: application/vnd.github+json, application/json\r\nCache-Control: no-cache\r\n", -1L, WINHTTP_ADDREQ_FLAG_ADD);
             if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) &&
                 WinHttpReceiveResponse(req, nullptr)) {
                 DWORD status = 0, sz = sizeof(status);
                 WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                     WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
                 if (outStatus) *outStatus = status;
+                if (outDateHeader) {
+                    wchar_t dateBuf[128]{};
+                    DWORD dsz = sizeof(dateBuf);
+                    if (WinHttpQueryHeaders(req, WINHTTP_QUERY_DATE, WINHTTP_HEADER_NAME_BY_INDEX,
+                                            dateBuf, &dsz, WINHTTP_NO_HEADER_INDEX)) {
+                        *outDateHeader = Narrow(dateBuf);
+                    }
+                }
                 if (status == 200 && outBody) {
                     DWORD avail = 0;
                     char buf[8192];
@@ -511,7 +712,8 @@ bool HttpGetToBuffer(const std::wstring& fullUrl, std::string* outBody, DWORD* o
     return ok;
 }
 
-bool DownloadHttpsUrl(const std::wstring& fullUrl, const std::wstring& outFile) {
+bool DownloadHttpsUrl(const std::wstring& fullUrl, const std::wstring& outFile, size_t* outBytes = nullptr) {
+    if (outBytes) *outBytes = 0;
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
     wchar_t host[256]{}, path[2048]{}, extra[1024]{};
@@ -524,6 +726,8 @@ bool DownloadHttpsUrl(const std::wstring& fullUrl, const std::wstring& outFile) 
     HINTERNET ses = WinHttpOpen(L"CronqLauncher/1.0.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) return false;
+    DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls));
     WinHttpSetTimeouts(ses, 8000, 8000, 15000, 60000);
     DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(ses, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
@@ -554,6 +758,7 @@ bool DownloadHttpsUrl(const std::wstring& fullUrl, const std::wstring& outFile) 
                             total += readBytes;
                         }
                         out.close();
+                        if (outBytes) *outBytes = total;
                         ok = (total > 0);
                     }
                 }
@@ -567,38 +772,173 @@ bool DownloadHttpsUrl(const std::wstring& fullUrl, const std::wstring& outFile) 
 }
 
 GitCommitInfo FetchLatestGitHubCommit() {
-    std::string body;
+    std::string body, dateHdr;
     DWORD status = 0;
-    if (HttpGetToBuffer(L"https://api.github.com/repos/SriramGandhiS/cronqai/commits/main", &body, &status) && status == 200) {
+    const std::wstring url = OBF_WSTR(L"https://api.github.com/repos/SriramGandhiS/cronqai/commits/main");
+    if (HttpGetToBuffer(url, &body, &status, &dateHdr) && status == 200) {
+        PostLog(L"[UPDATE] commits/main HTTP " + std::to_wstring(status) + L" Date=" + Widen(dateHdr));
         return ParseGitHubCommitJson(body);
+    }
+    PostLog(L"[UPDATE] commits/main HTTP " + std::to_wstring(status));
+    return {};
+}
+
+GitCommitInfo ParseGitHubReleaseListJson(const std::string& body) {
+    if (body.empty()) return {};
+    size_t i = 0;
+    while (i < body.size() && body[i] != '[') ++i;
+    if (i >= body.size()) return {};
+    ++i;
+    auto isDraftObj = [](const std::string& obj) {
+        size_t p = obj.find("\"draft\"");
+        if (p == std::string::npos) return false;
+        p = obj.find(':', p + 7);
+        if (p == std::string::npos) return false;
+        ++p;
+        while (p < obj.size() && (obj[p] == ' ' || obj[p] == '\t' || obj[p] == '\r' || obj[p] == '\n')) ++p;
+        return obj.compare(p, 4, "true") == 0;
+    };
+    while (i < body.size()) {
+        while (i < body.size() && body[i] != '{' && body[i] != ']') ++i;
+        if (i >= body.size() || body[i] == ']') break;
+        size_t start = i;
+        int depth = 0;
+        bool inStr = false;
+        while (i < body.size()) {
+            char c = body[i++];
+            if (inStr) {
+                if (c == '\\' && i < body.size()) ++i;
+                else if (c == '"') inStr = false;
+            } else {
+                if (c == '"') inStr = true;
+                else if (c == '{') ++depth;
+                else if (c == '}') {
+                    --depth;
+                    if (depth == 0) break;
+                }
+            }
+        }
+        std::string obj = body.substr(start, i - start);
+        if (isDraftObj(obj)) continue;
+        GitCommitInfo cand = ParseGitHubReleaseJson(obj);
+        if (cand.ok && !cand.zipUrl.empty()) return cand;
     }
     return {};
 }
 
+std::wstring ConfigIniPath();
+
+std::string ReadUpdateChannel() {
+    wchar_t buf[32]{};
+    GetPrivateProfileStringW(L"Launcher", L"update_channel", L"stable", buf, 32, ConfigIniPath().c_str());
+    return (_wcsicmp(buf, L"beta") == 0) ? "beta" : "stable";
+}
+
 GitCommitInfo FetchLatestGitInfo() {
-    std::string body;
+    const std::string channel = ReadUpdateChannel();
+    const int64_t tNow = lg::UnixNowUtc();
+    const std::wstring manifestUrl = OBF_WSTR(L"https://github.com/SriramGandhiS/cronqai/releases/latest/download/manifest.json?t=") + std::to_wstring(tNow);
+    std::string mBody, dateHdr;
+    DWORD mStatus = 0;
+    bool gotManifest = HttpGetToBuffer(manifestUrl, &mBody, &mStatus, &dateHdr);
+    int64_t srvUtc = 0;
+    if (!dateHdr.empty()) lg::ParseHttpDateUtc(dateHdr, &srvUtc);
+    PostLog(L"[MANIFEST] GET manifest.json -> HTTP " + std::to_wstring(mStatus) +
+            L" | Date: " + Widen(dateHdr.empty() ? "none" : dateHdr) +
+            L" | channel=" + Widen(channel) +
+            L" | local=" + Widen(CRONQ_VERSION));
+
+    GitCommitInfo manifestRel;
+    if (gotManifest && mStatus == 200) {
+        lg::Manifest parsed;
+        if (lg::ParseManifestJson(mBody, &parsed)) {
+            {
+                std::lock_guard<std::mutex> lk(g_stateMu);
+                g_manifest = parsed;
+                g_manifestFetched = true;
+                if (srvUtc > 0) g_lastServerUtc = srvUtc;
+            }
+            const bool portable = lg::IsPortableMode();
+            manifestRel.ok = true;
+            manifestRel.isRelease = true;
+            manifestRel.fromManifest = true;
+            manifestRel.tag = parsed.latestVersion;
+            manifestRel.sha = parsed.latestVersion;
+            manifestRel.date = dateHdr.empty() ? parsed.latestVersion : dateHdr;
+            manifestRel.message = parsed.globalLock ? parsed.lockMessage : ("Latest release " + parsed.latestVersion);
+            manifestRel.zipUrl = (portable && !parsed.portableDownloadUrl.empty()) ? parsed.portableDownloadUrl : parsed.downloadUrl;
+            manifestRel.assetDigest = (portable && !parsed.portableSha256.empty()) ? ("sha256:" + parsed.portableSha256)
+                                                                            : (parsed.sha256.empty() ? "" : ("sha256:" + parsed.sha256));
+            PostLog(L"[MANIFEST] Parsed remote=" + Widen(parsed.latestVersion) +
+                    L" min=" + Widen(parsed.minVersion) +
+                    OBF_WSTR(L" global_lock=") + (parsed.globalLock ? L"true" : L"false"));
+            if (channel != "beta") return manifestRel;
+        } else {
+            {
+                std::lock_guard<std::mutex> lk(g_stateMu);
+                g_manifestFetched = false;
+                g_manifest = lg::Manifest{};
+                g_manifest.overrideHashes.clear();
+            }
+            PostLog(L"[MANIFEST] ERROR: JSON parse failed; falling back to releases/latest API.");
+        }
+    } else {
+        std::lock_guard<std::mutex> lk(g_stateMu);
+        g_manifestFetched = false;
+        g_manifest = lg::Manifest{};
+        g_manifest.overrideHashes.clear();
+        if (srvUtc > 0) g_lastServerUtc = srvUtc;
+    }
+
+    if (channel == "beta") {
+        std::string bBody, bDate;
+        DWORD bStatus = 0;
+        const std::wstring betaUrl = OBF_WSTR(L"https://api.github.com/repos/SriramGandhiS/cronqai/releases?per_page=10");
+        if (HttpGetToBuffer(betaUrl, &bBody, &bStatus, &bDate) && bStatus == 200) {
+            if (!bDate.empty()) {
+                int64_t bUtc = 0;
+                if (lg::ParseHttpDateUtc(bDate, &bUtc)) {
+                    std::lock_guard<std::mutex> lk(g_stateMu);
+                    g_lastServerUtc = bUtc;
+                }
+            }
+            PostLog(L"[UPDATE] releases(beta) HTTP " + std::to_wstring(bStatus));
+            GitCommitInfo betaRel = ParseGitHubReleaseListJson(bBody);
+            if (betaRel.ok && (!manifestRel.ok || CompareSemver(manifestRel.tag, betaRel.tag) < 0)) {
+                return betaRel;
+            }
+        } else {
+            PostLog(L"[UPDATE] releases(beta) HTTP " + std::to_wstring(bStatus));
+        }
+        if (manifestRel.ok) return manifestRel;
+    }
+
+    std::string body, rDate;
     DWORD status = 0;
-    if (HttpGetToBuffer(L"https://api.github.com/repos/SriramGandhiS/cronqai/releases/latest", &body, &status) && status == 200) {
+    const std::wstring latestUrl = OBF_WSTR(L"https://api.github.com/repos/SriramGandhiS/cronqai/releases/latest");
+    if (HttpGetToBuffer(latestUrl, &body, &status, &rDate) && status == 200) {
+        if (!rDate.empty()) {
+            int64_t rUtc = 0;
+            if (lg::ParseHttpDateUtc(rDate, &rUtc)) {
+                std::lock_guard<std::mutex> lk(g_stateMu);
+                g_lastServerUtc = rUtc;
+            }
+        }
+        PostLog(L"[UPDATE] releases/latest HTTP " + std::to_wstring(status) + L" Date=" + Widen(rDate.empty() ? "none" : rDate));
         GitCommitInfo rel = ParseGitHubReleaseJson(body);
         if (rel.ok) return rel;
+    } else {
+        PostLog(L"[UPDATE] releases/latest HTTP " + std::to_wstring(status) + L" Date=" + Widen(rDate.empty() ? "none" : rDate));
     }
     return FetchLatestGitHubCommit();
 }
 
 std::wstring LastCommitPath() {
-    wchar_t localApp[MAX_PATH]{};
-    GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
-    std::wstring dir = std::wstring(localApp) + L"\\Cronq";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    return dir + L"\\last_commit.txt";
+    return LauncherDataDir() + L"\\last_commit.txt";
 }
 
 std::wstring LastReleasePath() {
-    wchar_t localApp[MAX_PATH]{};
-    GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
-    std::wstring dir = std::wstring(localApp) + L"\\Cronq";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    return dir + L"\\last_release.txt";
+    return LauncherDataDir() + L"\\last_release.txt";
 }
 
 std::string ReadTrimmedFile(const std::wstring& path) {
@@ -634,8 +974,18 @@ std::string FormatFileTimeUtcIso(const std::wstring& path) {
 bool IsUpdateAvailable(const std::wstring& existingDir, const GitCommitInfo& latest) {
     if (existingDir.empty() || !latest.ok) return false;
     if (latest.isRelease && !latest.tag.empty()) {
-        std::string storedTag = ReadStoredReleaseTag();
-        if (!storedTag.empty()) return storedTag != latest.tag;
+        std::string stored = ReadStoredReleaseTag();
+        std::string remoteKey = ReleaseKey(latest);
+        if (!stored.empty()) {
+            size_t p1 = stored.find('|');
+            if (p1 != std::string::npos) {
+                size_t p2 = stored.find('|', p1 + 1);
+                std::string normStored = (p2 == std::string::npos) ? stored : stored.substr(0, p2);
+                return normStored != remoteKey;
+            }
+            return CompareSemver(stored, latest.tag) < 0;
+        }
+        return CompareSemver(CRONQ_VERSION, latest.tag) < 0;
     } else {
         std::string stored = ReadStoredCommitSha();
         if (!stored.empty() && !latest.sha.empty()) return stored != latest.sha;
@@ -650,6 +1000,7 @@ bool IsUpdateAvailable(const std::wstring& existingDir, const GitCommitInfo& lat
 void SendGitCommitToUi(const GitCommitInfo& info, bool updateAvailable) {
     std::string label = info.isRelease ? (info.tag + " · " + info.date) : info.date;
     SendJsonToUi("{\"type\":\"gitInfo\",\"text\":\"" + JsonEscape(label) +
+                 "\",\"tag\":\"" + JsonEscape(info.tag) +
                  "\",\"sha\":\"" + JsonEscape(info.isRelease ? "" : info.sha) +
                  "\",\"message\":\"" + JsonEscape(info.message) +
                  "\",\"updateAvailable\":" + (updateAvailable ? "true" : "false") + "}");
@@ -733,17 +1084,37 @@ bool DownloadAndExtractRelease(const GitCommitInfo& rel, std::wstring* outExtrac
     GetTempPathW(MAX_PATH, tmp);
     std::wstring zipPath = std::wstring(tmp) + L"cronqai-release.zip";
     std::wstring exDir = std::wstring(tmp) + L"cronqai_rel";
-    PostLog(L"Downloading release " + Widen(rel.tag) + L" from GitHub Releases...");
-    if (!DownloadHttpsUrl(Widen(rel.zipUrl), zipPath)) {
-        PostLog(L"ERROR: Failed downloading release archive: " + Widen(rel.zipUrl));
+    size_t dlBytes = 0;
+    PostLog(L"[UPDATE] Downloading " + Widen(rel.tag) + L" from " + Widen(rel.zipUrl));
+    if (!DownloadHttpsUrl(Widen(rel.zipUrl), zipPath, &dlBytes)) {
+        PostLog(L"[UPDATE] ERROR: Failed downloading release archive.");
         return false;
     }
+    std::string actualSha = lg::Sha256FileHex(zipPath);
+    std::string expectedSha = rel.assetDigest;
+    if (expectedSha.rfind("sha256:", 0) == 0) expectedSha = expectedSha.substr(7);
+    expectedSha = lg::ToLowerHex(expectedSha);
+    PostLog(L"[UPDATE] Asset=" + zipPath + L" bytes=" + std::to_wstring(dlBytes) +
+            L" sha256=" + Widen(actualSha));
+    if (rel.fromManifest && expectedSha.empty()) {
+        PostLog(L"[UPDATE] ERROR: manifest.json release missing required sha256 digest.");
+        DeleteFileW(zipPath.c_str());
+        return false;
+    }
+    if (!expectedSha.empty() && !lg::ConstantTimeEquals(actualSha, expectedSha)) {
+        PostLog(L"[UPDATE] ERROR: SHA-256 mismatch! expected=" + Widen(expectedSha) + L" actual=" + Widen(actualSha));
+        DeleteFileW(zipPath.c_str());
+        return false;
+    }
+    PostLog(expectedSha.empty() ? L"[UPDATE] WARN: No expected SHA-256 published; proceeding with extract."
+                                : L"[UPDATE] SHA-256 verified OK.");
     DWORD psRc = RunPowerShell(
         L"$ErrorActionPreference = 'Stop'; "
         L"Remove-Item " + PsQuote(exDir) + L" -Recurse -Force -ErrorAction SilentlyContinue; "
         L"Expand-Archive -Path " + PsQuote(zipPath) + L" -DestinationPath " + PsQuote(exDir) + L" -Force");
     if (psRc != 0) {
         PostLog(L"ERROR: Failed extracting release archive (code " + std::to_wstring(psRc) + L").");
+        DeleteFileW(zipPath.c_str());
         return false;
     }
     std::wstring binDir = FindBinariesDirRecursive(exDir);
@@ -779,11 +1150,133 @@ void CopyDirFiles(const std::wstring& srcDir, const std::wstring& dstDir) {
 }
 
 std::wstring ConfigIniPath() {
+    if (lg::IsPortableMode()) return lg::PortableDataDir() + L"\\config.ini";
     wchar_t appData[MAX_PATH]{};
     GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
     std::wstring cfgDir = std::wstring(appData) + L"\\cronq";
     CreateDirectoryW(cfgDir.c_str(), nullptr);
     return cfgDir + L"\\config.ini";
+}
+
+std::wstring DxTargetsPath(const std::wstring& installDir) {
+    if (lg::IsPortableMode()) return lg::PortableDataDir() + L"\\dx_targets.txt";
+    return installDir + L"\\dx_targets.txt";
+}
+
+std::string GateCodeName(lg::GateCode c) {
+    switch (c) {
+        case lg::GateCode::Allowed: return "allowed";
+        case lg::GateCode::NeedKey: return "need_key";
+        case lg::GateCode::Expired: return "expired";
+        case lg::GateCode::Revoked: return "revoked";
+        case lg::GateCode::GlobalLock: return OBF_STR("global_lock");
+        case lg::GateCode::MinVersion: return "min_version";
+        case lg::GateCode::NetworkError: return "network_error";
+        case lg::GateCode::ClockError: return "clock_error";
+    }
+    return "need_key";
+}
+
+void SendGateStateToUi(const lg::GateResult& res) {
+    std::string out = "{\"type\":\"gateState\",\"allowed\":" + std::string(res.allowed ? "true" : "false") +
+                      ",\"code\":\"" + GateCodeName(res.code) +
+                      "\",\"override\":" + (res.usedOverride ? "true" : "false") +
+                      ",\"offlineGrace\":" + (res.usedOfflineGrace ? "true" : "false") +
+                      ",\"adminHwid\":" + (res.isAdminHwid ? "true" : "false") +
+                      ",\"expiresUtc\":" + std::to_string(res.expiresUtc) +
+                      ",\"message\":\"" + JsonEscape(res.message) +
+                      "\",\"hwid\":\"" + JsonEscape(g_hwid) + "\"}";
+    SendJsonToUi(out);
+}
+
+lg::GateResult RunLicenseEvaluation(const std::string& inputKey) {
+    if (g_shuttingDown.load()) return {};
+    if (g_hwid.empty()) g_hwid = lg::ComputeHwidHash();
+    lg::Manifest mf;
+    bool mfFetched = false;
+    int64_t nowUtc = lg::UnixNowUtc();
+    std::string cachedOvHash;
+    {
+        std::lock_guard<std::mutex> lk(g_stateMu);
+        mf = g_manifest;
+        mfFetched = g_manifestFetched;
+        if (g_lastServerUtc > 0) nowUtc = g_lastServerUtc;
+        cachedOvHash = g_lastOverrideHash;
+    }
+    const std::string normIn = inputKey.empty() ? std::string() : lg::NormalizeInput(inputKey);
+    const std::string inHash = normIn.empty() ? std::string() : lg::Sha256Hex(normIn);
+    const std::vector<std::string> emptyOv;
+    const auto& activeOv = mfFetched ? mf.overrideHashes : emptyOv;
+
+    lg::LicenseRecord stored{};
+    lg::LoadLicense(&stored);
+    bool shouldSave = false;
+    lg::LicenseRecord toSave{};
+    lg::GateResult res;
+    if (!inHash.empty() && lg::MatchesOverrideHash(inHash, activeOv)) {
+        {
+            std::lock_guard<std::mutex> lk(g_stateMu);
+            g_lastOverrideHash = inHash;
+        }
+        res.code = lg::GateCode::Allowed;
+        res.allowed = true;
+        res.usedOverride = true;
+        res.expiresUtc = nowUtc + lg::kTrialSeconds;
+        res.message = "Master override accepted.";
+    } else if (inputKey.empty() && !cachedOvHash.empty() && lg::MatchesOverrideHash(cachedOvHash, activeOv)) {
+        res.code = lg::GateCode::Allowed;
+        res.allowed = true;
+        res.usedOverride = true;
+        res.expiresUtc = nowUtc + lg::kTrialSeconds;
+        res.message = "Master override accepted.";
+    } else {
+        res = lg::EvaluateGate(mf, mfFetched, CRONQ_VERSION, g_hwid, inputKey, nowUtc, stored, &shouldSave, &toSave);
+    }
+    if (res.allowed) {
+        // Never mutate license.dat or config.ini on Master Override.
+        if (shouldSave && !res.usedOverride) {
+            if (!lg::SaveLicense(toSave)) PostLog(L"[LICENSE] WARN: Could not persist DPAPI license.dat.");
+        }
+        int64_t ttl = lg::kActiveSessionTtlSeconds;
+        if (!res.usedOverride && !res.isAdminHwid && res.expiresUtc > 0) {
+            ttl = std::min<int64_t>(lg::kActiveSessionTtlSeconds, std::max<int64_t>(0, res.expiresUtc - nowUtc));
+        }
+        if (ttl > 0) lg::WriteActiveSession(g_hwid, nowUtc, ttl, res.usedOverride, mf.minVersion);
+    } else if (res.code == lg::GateCode::GlobalLock || res.code == lg::GateCode::MinVersion ||
+               res.code == lg::GateCode::Revoked || res.code == lg::GateCode::Expired ||
+               res.code == lg::GateCode::ClockError) {
+        lg::ClearActiveSession();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_stateMu);
+        g_gate = res;
+    }
+    PostLog(L"[LICENSE] state=" + Widen(GateCodeName(res.code)) +
+            L" allowed=" + (res.allowed ? L"true" : L"false") +
+            L" override=" + (res.usedOverride ? L"true" : L"false") +
+            L" msg=" + Widen(res.message));
+    SendGateStateToUi(res);
+    return res;
+}
+
+bool CopyTextToClipboard(const std::wstring& text) {
+    if (!OpenClipboard(g_hwnd)) return false;
+    bool ok = false;
+    if (EmptyClipboard()) {
+        size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (hMem) {
+            void* p = GlobalLock(hMem);
+            if (p) {
+                memcpy(p, text.c_str(), bytes);
+                GlobalUnlock(hMem);
+                if (SetClipboardData(CF_UNICODETEXT, hMem)) ok = true;
+                else GlobalFree(hMem);
+            } else GlobalFree(hMem);
+        }
+    }
+    CloseClipboard();
+    return ok;
 }
 
 std::string ReadIniStr(const wchar_t* sec, const wchar_t* key, const wchar_t* defVal, const std::wstring& path) {
@@ -807,9 +1300,18 @@ void SendCurrentConfig(const std::wstring& installDir) {
     std::string hkP = ReadIniStr(L"Hotkeys", L"snap_key", L"p", cfg);
     std::string hkW = ReadIniStr(L"Hotkeys", L"ghost_writer_key", L"w", cfg);
     std::string hkS = ReadIniStr(L"Hotkeys", L"shield_clipboard_keys", L"true", cfg);
+    std::string autoStartStr = ReadIniStr(L"Launcher", L"auto_start", L"false", cfg);
+    std::string autoLaunchStr = ReadIniStr(L"Launcher", L"auto_launch", L"false", cfg);
+    std::string updateChannel = ReadIniStr(L"Launcher", L"update_channel", L"stable", cfg);
+    updateChannel = (_stricmp(updateChannel.c_str(), "beta") == 0) ? "beta" : "stable";
+    const bool portable = lg::IsPortableMode();
+    std::string dxHookMode = ReadIniStr(L"Launcher", L"dx_hook_mode", portable ? L"off" : L"auto", cfg);
+    dxHookMode = (_stricmp(dxHookMode.c_str(), "off") == 0) ? "off" : (portable ? "off" : "auto");
+    bool autoStart = (!portable && (_stricmp(autoStartStr.c_str(), "true") == 0 || autoStartStr == "1"));
+    bool autoLaunch = (_stricmp(autoLaunchStr.c_str(), "true") == 0 || autoLaunchStr == "1");
 
     std::string dxTargets;
-    std::ifstream tf(installDir + L"\\dx_targets.txt");
+    std::ifstream tf(DxTargetsPath(installDir));
     if (tf.is_open()) {
         std::string line;
         while (std::getline(tf, line)) {
@@ -832,15 +1334,28 @@ void SendCurrentConfig(const std::wstring& installDir) {
                       "\",\"hkGhost\":\"" + JsonEscape(SanitizeKey(hkG, "g")) +
                       "\",\"hkSnap\":\"" + JsonEscape(SanitizeKey(hkP, "p")) +
                       "\",\"hkWriter\":\"" + JsonEscape(SanitizeKey(hkW, "w")) +
-                      "\",\"hkShield\":" + ((hkS == "false" || hkS == "0") ? "false" : "true") + "}";
+                      "\",\"hkShield\":" + ((hkS == "false" || hkS == "0") ? "false" : "true") +
+                      ",\"autoStart\":" + (autoStart ? "true" : "false") +
+                      ",\"autoLaunch\":" + (autoLaunch ? "true" : "false") +
+                      ",\"updateChannel\":\"" + JsonEscape(updateChannel) +
+                      "\",\"dxHookMode\":\"" + JsonEscape(dxHookMode) + "\"}";
     SendJsonToUi(out);
 }
 
 bool ApplyLauncherConfig(bool lowEnd, const std::string& opacity, const std::string& corner, const std::string& mode,
                          const std::string& keyMode, const std::string& speed, const std::wstring& installDir,
                          const std::string& dxTargets, const std::string& hkT, const std::string& hkM,
-                         const std::string& hkG, const std::string& hkP, const std::string& hkW, bool hkShield) {
+                         const std::string& hkG, const std::string& hkP, const std::string& hkW, bool hkShield,
+                         bool autoStart = false, bool autoLaunch = false,
+                         const std::string& updateChannel = "stable", const std::string& dxHookMode = "") {
     std::wstring cfg = ConfigIniPath();
+    const bool portable = lg::IsPortableMode();
+    std::string prevAutoStr = ReadIniStr(L"Launcher", L"auto_start", L"false", cfg);
+    bool prevAuto = (_stricmp(prevAutoStr.c_str(), "true") == 0 || prevAutoStr == "1");
+    bool effAutoStart = portable ? false : autoStart;
+    std::string normChannel = (_stricmp(updateChannel.c_str(), "beta") == 0) ? "beta" : "stable";
+    std::string normHook = dxHookMode.empty() ? (portable ? "off" : "auto")
+                                              : ((_stricmp(dxHookMode.c_str(), "off") == 0) ? "off" : "auto");
     bool ok = true;
     auto put = [&](const wchar_t* sec, const wchar_t* key, const std::wstring& val) {
         if (!WritePrivateProfileStringW(sec, key, val.c_str(), cfg.c_str())) ok = false;
@@ -860,8 +1375,12 @@ bool ApplyLauncherConfig(bool lowEnd, const std::string& opacity, const std::str
     put(L"Hotkeys", L"snap_key", Widen(SanitizeKey(hkP, "p")));
     put(L"Hotkeys", L"ghost_writer_key", Widen(SanitizeKey(hkW, "w")));
     put(L"Hotkeys", L"shield_clipboard_keys", hkShield ? L"true" : L"false");
+    put(L"Launcher", L"auto_start", effAutoStart ? L"true" : L"false");
+    put(L"Launcher", L"auto_launch", autoLaunch ? L"true" : L"false");
+    put(L"Launcher", L"update_channel", Widen(normChannel));
+    put(L"Launcher", L"dx_hook_mode", Widen(normHook));
 
-    std::ofstream t(installDir + L"\\dx_targets.txt", std::ios::trunc);
+    std::ofstream t(DxTargetsPath(installDir), std::ios::trunc);
     if (t.is_open()) {
         size_t start = 0;
         while (start < dxTargets.size()) {
@@ -874,6 +1393,10 @@ bool ApplyLauncherConfig(bool lowEnd, const std::string& opacity, const std::str
             start = comma + 1;
         }
     }
+    ApplyDxHookFlag(installDir, normHook);
+    if (!portable && prevAuto != effAutoStart) {
+        ApplyAutoStartPolicy(effAutoStart);
+    }
     if (!ok) PostLog(L"ERROR: Failed writing one or more fields to " + cfg);
     if (FileExists(installDir + L"\\cronq.exe")) {
         DWORD rc = RunProcessWait(installDir + L"\\cronq.exe", L"--reload-config");
@@ -882,10 +1405,10 @@ bool ApplyLauncherConfig(bool lowEnd, const std::string& opacity, const std::str
     return ok;
 }
 
-void ApplyInstallDefaultsPreservingUser(bool lowEnd, const std::wstring& installDir) {
+void ApplyInstallDefaultsPreservingUser(bool lowEnd, const std::wstring& installDir, bool autoStartOverride) {
     std::wstring cfg = ConfigIniPath();
     std::string dxTargets;
-    std::ifstream tf(installDir + L"\\dx_targets.txt");
+    std::ifstream tf(DxTargetsPath(installDir));
     if (tf.is_open()) {
         std::string line;
         while (std::getline(tf, line)) {
@@ -897,6 +1420,9 @@ void ApplyInstallDefaultsPreservingUser(bool lowEnd, const std::wstring& install
         }
     }
     std::string hkS = ReadIniStr(L"Hotkeys", L"shield_clipboard_keys", L"true", cfg);
+    std::string alS = ReadIniStr(L"Launcher", L"auto_launch", L"false", cfg);
+    std::string chS = ReadIniStr(L"Launcher", L"update_channel", L"stable", cfg);
+    std::string dhS = ReadIniStr(L"Launcher", L"dx_hook_mode", lg::IsPortableMode() ? L"off" : L"auto", cfg);
     ApplyLauncherConfig(
         lowEnd,
         ReadIniStr(L"General", L"opacity", L"1.0", cfg),
@@ -911,7 +1437,11 @@ void ApplyInstallDefaultsPreservingUser(bool lowEnd, const std::wstring& install
         ReadIniStr(L"Hotkeys", L"ghost_key", L"g", cfg),
         ReadIniStr(L"Hotkeys", L"snap_key", L"p", cfg),
         ReadIniStr(L"Hotkeys", L"ghost_writer_key", L"w", cfg),
-        !(hkS == "false" || hkS == "0"));
+        !(hkS == "false" || hkS == "0"),
+        autoStartOverride,
+        (_stricmp(alS.c_str(), "true") == 0 || alS == "1"),
+        chS,
+        dhS);
 }
 
 bool IsProcessRunningByName(const wchar_t* exeName) {
@@ -1003,23 +1533,11 @@ void RunInstallWorker(std::wstring installDir, bool autoStart, bool useUiAccess,
         PostLog(L"Using downloaded release " + Widen(rel.tag) + L" from " + srcDir);
     }
     CreateDirectoryW(installDir.c_str(), nullptr);
-    std::wstring uiSrc = FileExists(srcDir + L"\\ui\\index.html") ? (srcDir + L"\\ui") : (SelfDir() + L"\\..\\ui");
-    if (DirExists(uiSrc)) CopyDirFiles(uiSrc, installDir + L"\\ui");
-
     std::wstring overlaySrc = (useUiAccess && FileExists(srcDir + L"\\cronqw_uia.exe"))
                                   ? (srcDir + L"\\cronqw_uia.exe")
                                   : (srcDir + L"\\cronqw.exe");
     DWORD copyErr = 0;
     bool okMain = SafeReplaceFile(overlaySrc, installDir + L"\\cronqw.exe", &copyErr);
-    DWORD e = 0;
-    if (!SafeReplaceFile(srcDir + L"\\cronq.exe", installDir + L"\\cronq.exe", &e))
-        PostLog(L"WARN: Could not replace cronq.exe (err=" + std::to_wstring(e) + L").");
-    if (!SafeReplaceFile(srcDir + L"\\cronqsvc.exe", installDir + L"\\cronqsvc.exe", &e))
-        PostLog(L"WARN: Could not replace cronqsvc.exe (err=" + std::to_wstring(e) + L").");
-    if (!SafeReplaceFile(srcDir + L"\\cronq_dx_hook.dll", installDir + L"\\cronq_dx_hook.dll", &e))
-        PostLog(L"WARN: Could not replace cronq_dx_hook.dll (err=" + std::to_wstring(e) + L").");
-    if (!SafeReplaceFile(srcDir + L"\\WebView2Loader.dll", installDir + L"\\WebView2Loader.dll", &e))
-        PostLog(L"WARN: Could not replace WebView2Loader.dll (err=" + std::to_wstring(e) + L").");
     if (!okMain) {
         std::wstring errMsg = L"Failed to copy " + overlaySrc + L" -> " + installDir + L"\\cronqw.exe (Win32 err=" + std::to_wstring(copyErr) + L").";
         PostLog(L"ERROR: " + errMsg);
@@ -1029,6 +1547,23 @@ void RunInstallWorker(std::wstring installDir, bool autoStart, bool useUiAccess,
         g_busy.store(false);
         return;
     }
+    DWORD e = 0;
+    if (!SafeReplaceFile(srcDir + L"\\cronq.exe", installDir + L"\\cronq.exe", &e))
+        PostLog(L"WARN: Could not replace cronq.exe (err=" + std::to_wstring(e) + L").");
+    if (!SafeReplaceFile(srcDir + L"\\cronqsvc.exe", installDir + L"\\cronqsvc.exe", &e))
+        PostLog(L"WARN: Could not replace cronqsvc.exe (err=" + std::to_wstring(e) + L").");
+    if (!SafeReplaceFile(srcDir + L"\\cronq_dx_hook.dll", installDir + L"\\cronq_dx_hook.dll", &e))
+        PostLog(L"WARN: Could not replace cronq_dx_hook.dll (err=" + std::to_wstring(e) + L").");
+    if (!SafeReplaceFile(srcDir + L"\\WebView2Loader.dll", installDir + L"\\WebView2Loader.dll", &e))
+        PostLog(L"WARN: Could not replace WebView2Loader.dll (err=" + std::to_wstring(e) + L").");
+    std::wstring launcherSrc = FileExists(srcDir + L"\\CronqLauncher.exe") ? (srcDir + L"\\CronqLauncher.exe") : SelfExePath();
+    std::wstring launcherDst = installDir + L"\\CronqLauncher.exe";
+    if (_wcsicmp(launcherSrc.c_str(), launcherDst.c_str()) != 0 && FileExists(launcherSrc)) {
+        if (!SafeReplaceFile(launcherSrc, launcherDst, &e))
+            PostLog(L"WARN: Could not copy CronqLauncher.exe (err=" + std::to_wstring(e) + L").");
+    }
+    std::wstring uiSrc = FileExists(srcDir + L"\\ui\\index.html") ? (srcDir + L"\\ui") : (SelfDir() + L"\\..\\ui");
+    if (DirExists(uiSrc)) CopyDirFiles(uiSrc, installDir + L"\\ui");
     PostLog(L"Replaced cronqw.exe from " + overlaySrc);
 
     PostProgress(58, L"[4/7] Configuring trusted Authenticode certificate...");
@@ -1044,10 +1579,26 @@ void RunInstallWorker(std::wstring installDir, bool autoStart, bool useUiAccess,
             L"Set-AuthenticodeSignature -FilePath " + PsQuote(installDir + L"\\cronqsvc.exe") + L" -Certificate $c | Out-Null; "
             L"Set-AuthenticodeSignature -FilePath " + PsQuote(installDir + L"\\cronq_dx_hook.dll") + L" -Certificate $c | Out-Null");
         PostLog(L"Certificate trusted & binaries signed.");
+#ifdef NDEBUG
+        const std::wstring mainBin = installDir + L"\\cronqw.exe";
+        const std::wstring svcBin = installDir + L"\\cronqsvc.exe";
+        const std::wstring hookBin = installDir + L"\\cronq_dx_hook.dll";
+        for (const auto& checkBin : {mainBin, svcBin, hookBin}) {
+            if (FileExists(checkBin) && !lg::VerifyAuthenticodeSignature(checkBin)) {
+                std::wstring errMsg = L"Signature verification failed for " + checkBin;
+                PostLog(L"ERROR: " + errMsg);
+                SendJsonToUi("{\"type\":\"installError\",\"text\":\"" + JsonEscape(Narrow(errMsg)) + "\"}");
+                SendJsonToUi("{\"type\":\"done\"}");
+                g_busy.store(false);
+                return;
+            }
+        }
+        PostLog(L"Companion Authenticode signatures verified.");
+#endif
     }
 
     PostProgress(72, L"[5/7] Applying configuration (preserving saved preferences)...");
-    ApplyInstallDefaultsPreservingUser(lowEnd, installDir);
+    ApplyInstallDefaultsPreservingUser(lowEnd, installDir, autoStart);
 
     PostProgress(85, L"[6/7] Updating Desktop & Start Menu shortcuts...");
     if (shortcuts) {
@@ -1055,6 +1606,9 @@ void RunInstallWorker(std::wstring installDir, bool autoStart, bool useUiAccess,
                                     ? (SelfDir() + L"\\..\\..\\assets\\toolkit.ico")
                                     : FileExists(SelfDir() + L"\\..\\..\\..\\assets\\toolkit.ico")
                                           ? (SelfDir() + L"\\..\\..\\..\\assets\\toolkit.ico")
+                                          : (installDir + L"\\CronqLauncher.exe");
+        std::wstring shortcutTarget = FileExists(installDir + L"\\CronqLauncher.exe")
+                                          ? (installDir + L"\\CronqLauncher.exe")
                                           : (installDir + L"\\cronqw.exe");
         RunPowerShell(
             L"$ws = New-Object -ComObject WScript.Shell; "
@@ -1062,28 +1616,30 @@ void RunInstallWorker(std::wstring installDir, bool autoStart, bool useUiAccess,
             L"\"$env:USERPROFILE\\Desktop\\SRIRAMGANDHI'S TOOLKIT.lnk\","
             L"\"$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Cronq.lnk\"); "
             L"foreach ($l in $links) { $d = Split-Path $l -Parent; if (Test-Path $d) { "
-            L"$s = $ws.CreateShortcut($l); $s.TargetPath = " + PsQuote(installDir + L"\\cronqw.exe") + L"; "
+            L"$s = $ws.CreateShortcut($l); $s.TargetPath = " + PsQuote(shortcutTarget) + L"; "
             L"$s.WorkingDirectory = " + PsQuote(installDir) + L"; $s.IconLocation = " + PsQuote(iconPath + L",0") + L"; $s.Save(); "
             L"$b = [IO.File]::ReadAllBytes($l); $b[0x15] = $b[0x15] -bor 0x20; [IO.File]::WriteAllBytes($l, $b) } }");
-        PostLog(L"Shortcuts updated (Run as Administrator).");
+        PostLog(L"Shortcuts updated -> CronqLauncher.exe (Run as Administrator).");
     }
 
-    PostProgress(95, L"[7/7] Starting CronqSvc watchdog...");
+    PostProgress(95, L"[7/7] Configuring CronqSvc watchdog...");
+    std::wstring binArg = L"\"" + installDir + L"\\cronqsvc.exe\"";
+    std::wstring startTypePs = autoStart ? L"Automatic" : L"Manual";
+    RunPowerShell(
+        L"if (Get-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue) { sc.exe delete CronqSvc | Out-Null; Start-Sleep -Milliseconds 500 }; "
+        L"New-Service -Name 'CronqSvc' -BinaryPathName " + PsQuote(binArg) + L" -DisplayName 'Cronq Watchdog Service' -StartupType " + startTypePs + L" | Out-Null; "
+        L"sc.exe failure CronqSvc reset= 0 actions= restart/1000/restart/1000/restart/1000 | Out-Null");
+    ApplyAutoStartPolicy(autoStart);
     if (autoStart) {
-        std::wstring binArg = L"\"" + installDir + L"\\cronqsvc.exe\"";
-        RunPowerShell(
-            L"if (Get-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue) { sc.exe delete CronqSvc | Out-Null; Start-Sleep -Milliseconds 500 }; "
-            L"New-Service -Name 'CronqSvc' -BinaryPathName " + PsQuote(binArg) + L" -DisplayName 'Cronq Watchdog Service' -StartupType Automatic | Out-Null; "
-            L"sc.exe failure CronqSvc reset= 0 actions= restart/1000/restart/1000/restart/1000 | Out-Null; "
-            L"Start-Service -Name 'CronqSvc'");
-        PostLog(L"CronqSvc started (LocalSystem, Automatic).");
+        RunPowerShell(L"Start-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue");
+        PostLog(L"CronqSvc installed & started (LocalSystem, Automatic).");
     } else {
-        ShellExecuteW(nullptr, L"open", (installDir + L"\\cronqw.exe").c_str(), L"--supervise", installDir.c_str(), SW_HIDE);
+        PostLog(L"CronqSvc installed as Manual (auto-start OFF). Nothing runs at boot until enabled.");
     }
 
     GitCommitInfo latest = downloadedRel.ok ? downloadedRel : FetchLatestGitInfo();
     if (latest.ok) {
-        if (latest.isRelease && !latest.tag.empty()) WriteStoredReleaseTag(latest.tag);
+        if (latest.isRelease && !latest.tag.empty()) WriteStoredReleaseTag(ReleaseKey(latest));
         else if (!latest.sha.empty()) WriteStoredCommitSha(latest.sha);
         SendGitCommitToUi(latest, false);
     }
@@ -1108,49 +1664,124 @@ void RunGitHubUpdateWorker(std::wstring installDir) {
 
     SendGitCommitToUi(info, IsUpdateAvailable(installDir, info));
     if (info.isRelease && !info.zipUrl.empty()) {
-        PostLog(L"Latest GitHub Release: " + Widen(info.tag) + L" (" + Widen(info.date) + L")");
-        PostProgress(40, L"Downloading release " + Widen(info.tag) + L"...");
+        PostLog(L"[UPDATE] Latest release: " + Widen(info.tag) + L" (" + Widen(info.date) + L")");
+        PostProgress(35, L"Downloading & verifying SHA-256 for " + Widen(info.tag) + L"...");
         std::wstring extractedDir;
         if (!DownloadAndExtractRelease(info, &extractedDir)) {
-            SendJsonToUi("{\"type\":\"installError\",\"text\":\"Failed to download/extract GitHub Release " + JsonEscape(info.tag) + ".\"}");
+            SendJsonToUi("{\"type\":\"installError\",\"text\":\"Failed to download/verify GitHub Release " + JsonEscape(info.tag) + ".\"}");
             PostProgress(100, L"Release download failed.");
             SendSysInfo();
             SendJsonToUi("{\"type\":\"done\"}");
             g_busy.store(false);
             return;
         }
-        PostProgress(65, L"Stopping running overlay & installing release binaries...");
-        RunPowerShell(L"Stop-Service -Name 'CronqSvc' -Force -ErrorAction SilentlyContinue");
-        if (FileExists(installDir + L"\\cronq.exe")) RunProcessWait(installDir + L"\\cronq.exe", L"kill");
-        for (int i = 0; i < 10 && (IsProcessRunningByName(L"cronqw.exe") || IsProcessRunningByName(L"cronqsvc.exe")); ++i) Sleep(400);
-        if (DirExists(extractedDir + L"\\ui")) CopyDirFiles(extractedDir + L"\\ui", installDir + L"\\ui");
-        if (FileExists(extractedDir + L"\\ui\\launcher.html") && DirExists(SelfDir() + L"\\ui")) {
-            SafeReplaceFile(extractedDir + L"\\ui\\launcher.html", SelfDir() + L"\\ui\\launcher.html", nullptr);
+        PostProgress(78, L"Preparing detached backup & rollback updater...");
+        const bool portable = lg::IsPortableMode();
+        std::wstring targetDir = portable ? SelfDir() : installDir;
+        std::wstring selfExe = SelfExePath();
+        std::wstring selfDir = SelfDir();
+        wchar_t tmp[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmp);
+        std::wstring helperPath = std::wstring(tmp) + L"cronq_updater.ps1";
+        std::wstring zipTemp = std::wstring(tmp) + L"cronqai-release.zip";
+        std::wstring exTemp = std::wstring(tmp) + L"cronqai_rel";
+        std::wstring logFile = LauncherLogPath();
+        std::wstring lastRelFile = LastReleasePath();
+        std::string newKey = ReleaseKey(info);
+        std::string asCfg = ReadIniStr(L"Launcher", L"auto_start", L"false", ConfigIniPath());
+        bool autoStartEnabled = (!portable && (_stricmp(asCfg.c_str(), "true") == 0 || asCfg == "1"));
+
+        std::wstring ps;
+        ps += L"$ErrorActionPreference = 'Stop'\r\n";
+        ps += L"$src = " + PsQuote(extractedDir) + L"\r\n";
+        ps += L"$dst = " + PsQuote(targetDir) + L"\r\n";
+        ps += L"$selfExe = " + PsQuote(selfExe) + L"\r\n";
+        ps += L"$selfDir = " + PsQuote(selfDir) + L"\r\n";
+        ps += L"$log = " + PsQuote(logFile) + L"\r\n";
+        ps += L"$lastRelFile = " + PsQuote(lastRelFile) + L"\r\n";
+        ps += L"$newKey = " + PsQuote(Widen(newKey)) + L"\r\n";
+        ps += L"$zipTemp = " + PsQuote(zipTemp) + L"\r\n";
+        ps += L"$exTemp = " + PsQuote(exTemp) + L"\r\n";
+        ps += L"$portable = " + std::wstring(portable ? L"$true" : L"$false") + L"\r\n";
+        ps += L"$autoStart = " + std::wstring(autoStartEnabled ? L"$true" : L"$false") + L"\r\n";
+        ps += L"$parentPid = " + std::to_wstring(GetCurrentProcessId()) + L"\r\n";
+        ps += L"$bak = Join-Path $dst '.cronq_update_backup'\r\n";
+        ps += L"function Log($m) { Add-Content -Path $log -Value ('[' + (Get-Date -Format 'HH:mm:ss') + '] [UPDATER] ' + $m) }\r\n";
+        ps += L"Log 'Waiting for CronqLauncher to exit...'\r\n";
+        ps += L"for ($i=0; $i -lt 30; $i++) { if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 200 }\r\n";
+        ps += L"$wasSvcRunning = $false\r\n";
+        ps += L"if (-not $portable) {\r\n";
+        ps += L"  $sv = Get-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue\r\n";
+        ps += L"  if ($sv -and $sv.Status -eq 'Running') { $wasSvcRunning = $true }\r\n";
+        ps += L"  Stop-Service -Name 'CronqSvc' -Force -ErrorAction SilentlyContinue\r\n";
+        ps += L"}\r\n";
+        ps += L"$cli = Join-Path $dst 'cronq.exe'; if (Test-Path $cli) { & $cli kill 2>$null | Out-Null }\r\n";
+        ps += L"for ($i=0; $i -lt 15; $i++) { if (-not (Get-Process cronqw -ErrorAction SilentlyContinue) -and ($portable -or -not (Get-Process cronqsvc -ErrorAction SilentlyContinue))) { break }; Start-Sleep -Milliseconds 300 }\r\n";
+        ps += L"Remove-Item $bak -Recurse -Force -ErrorAction SilentlyContinue\r\n";
+        ps += L"New-Item -ItemType Directory -Path $bak -Force | Out-Null\r\n";
+        ps += L"$files = @('cronqw.exe','cronqw_uia.exe','cronq.exe','cronqsvc.exe','cronq_dx_hook.dll','WebView2Loader.dll','CronqLauncher.exe')\r\n";
+        ps += L"try {\r\n";
+        ps += L"  foreach ($f in $files) { $p = Join-Path $dst $f; if (Test-Path $p) { Copy-Item $p (Join-Path $bak $f) -Force } }\r\n";
+        ps += L"  if (Test-Path (Join-Path $dst 'ui')) { Copy-Item (Join-Path $dst 'ui') (Join-Path $bak 'ui') -Recurse -Force }\r\n";
+        ps += L"  if ((Test-Path $selfExe) -and ($selfDir -ne $dst)) { Copy-Item $selfExe (Join-Path $bak 'self_launcher.exe') -Force }\r\n";
+        ps += L"  $selfHtml = Join-Path $selfDir 'ui\\launcher.html'\r\n";
+        ps += L"  if ((Test-Path $selfHtml) -and ($selfDir -ne $dst)) { Copy-Item $selfHtml (Join-Path $bak 'self_launcher.html') -Force }\r\n";
+        ps += L"  $ovSrc = if (-not $portable -and (Test-Path (Join-Path $src 'cronqw_uia.exe'))) { Join-Path $src 'cronqw_uia.exe' } else { Join-Path $src 'cronqw.exe' }\r\n";
+        ps += L"  if (Test-Path $ovSrc) { Copy-Item $ovSrc (Join-Path $dst 'cronqw.exe') -Force }\r\n";
+        ps += L"  foreach ($f in @('cronq.exe','cronqsvc.exe','cronq_dx_hook.dll','WebView2Loader.dll','cronqw_uia.exe')) {\r\n";
+        ps += L"    $sp = Join-Path $src $f; if (Test-Path $sp) { Copy-Item $sp (Join-Path $dst $f) -Force }\r\n";
+        ps += L"  }\r\n";
+        ps += L"  if (Test-Path (Join-Path $src 'ui')) { Copy-Item (Join-Path $src 'ui\\*') (Join-Path $dst 'ui\\') -Recurse -Force }\r\n";
+        ps += L"  $newLauncher = Join-Path $src 'CronqLauncher.exe'\r\n";
+        ps += L"  if (Test-Path $newLauncher) {\r\n";
+        ps += L"    Copy-Item $newLauncher $selfExe -Force\r\n";
+        ps += L"    $dstLauncher = Join-Path $dst 'CronqLauncher.exe'\r\n";
+        ps += L"    if ($dstLauncher -ne $selfExe) { Copy-Item $newLauncher $dstLauncher -Force }\r\n";
+        ps += L"    if (Test-Path (Join-Path $src 'ui\\launcher.html')) { $lui = Join-Path $selfDir 'ui'; if (Test-Path $lui) { Copy-Item (Join-Path $src 'ui\\launcher.html') (Join-Path $lui 'launcher.html') -Force } }\r\n";
+        ps += L"  }\r\n";
+        ps += L"  if (-not $portable) {\r\n";
+        ps += L"    $c = Get-ChildItem Cert:\\LocalMachine\\My -CodeSigningCert | Where-Object { $_.Subject -eq 'CN=Cronq Local Development' } | Select-Object -First 1\r\n";
+        ps += L"    if ($c) { foreach ($sf in @('cronqw.exe','cronqsvc.exe','cronq_dx_hook.dll')) { $sp = Join-Path $dst $sf; if (Test-Path $sp) { Set-AuthenticodeSignature -FilePath $sp -Certificate $c | Out-Null } } }\r\n";
+        ps += L"    if ($wasSvcRunning -and $autoStart) { Start-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue }\r\n";
+        ps += L"  }\r\n";
+        ps += L"  if (-not [string]::IsNullOrWhiteSpace($newKey)) { Set-Content -Path $lastRelFile -Value $newKey -Encoding ascii }\r\n";
+        ps += L"  Log 'Update applied successfully (config.ini, dx_targets.txt, license.dat preserved).'\r\n";
+        ps += L"} catch {\r\n";
+        ps += L"  Log ('UPDATE FAILED — rolling back: ' + $_.Exception.Message)\r\n";
+        ps += L"  foreach ($f in $files) { $bp = Join-Path $bak $f; if (Test-Path $bp) { Copy-Item $bp (Join-Path $dst $f) -Force } }\r\n";
+        ps += L"  if (Test-Path (Join-Path $bak 'ui')) { Copy-Item (Join-Path $bak 'ui\\*') (Join-Path $dst 'ui\\') -Recurse -Force }\r\n";
+        ps += L"  $bs = Join-Path $bak 'self_launcher.exe'; if (Test-Path $bs) { Copy-Item $bs $selfExe -Force }\r\n";
+        ps += L"  $bh = Join-Path $bak 'self_launcher.html'; if (Test-Path $bh) { Copy-Item $bh (Join-Path $selfDir 'ui\\launcher.html') -Force }\r\n";
+        ps += L"  if ((-not $portable) -and $wasSvcRunning -and $autoStart) { Start-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue }\r\n";
+        ps += L"} finally {\r\n";
+        ps += L"  Remove-Item $bak -Recurse -Force -ErrorAction SilentlyContinue\r\n";
+        ps += L"  Remove-Item $zipTemp -Force -ErrorAction SilentlyContinue\r\n";
+        ps += L"  Remove-Item $exTemp -Recurse -Force -ErrorAction SilentlyContinue\r\n";
+        ps += L"}\r\n";
+        ps += L"Start-Process -FilePath $selfExe -ArgumentList '--updated' -WorkingDirectory $selfDir\r\n";
+        ps += L"Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n";
+
+        {
+            std::string utf8 = Narrow(ps);
+            std::ofstream hf(helperPath, std::ios::binary | std::ios::trunc);
+            if (hf.is_open()) { hf.write(utf8.data(), static_cast<std::streamsize>(utf8.size())); hf.close(); }
         }
-        DWORD copyErr = 0;
-        std::wstring overlaySrc = FileExists(extractedDir + L"\\cronqw_uia.exe") ? (extractedDir + L"\\cronqw_uia.exe") : (extractedDir + L"\\cronqw.exe");
-        bool okMain = SafeReplaceFile(overlaySrc, installDir + L"\\cronqw.exe", &copyErr);
-        SafeReplaceFile(extractedDir + L"\\cronq.exe", installDir + L"\\cronq.exe", nullptr);
-        SafeReplaceFile(extractedDir + L"\\cronqsvc.exe", installDir + L"\\cronqsvc.exe", nullptr);
-        SafeReplaceFile(extractedDir + L"\\cronq_dx_hook.dll", installDir + L"\\cronq_dx_hook.dll", nullptr);
-        SafeReplaceFile(extractedDir + L"\\WebView2Loader.dll", installDir + L"\\WebView2Loader.dll", nullptr);
-        if (!okMain) {
-            std::wstring errMsg = L"Release downloaded, but failed replacing cronqw.exe (Win32 err=" + std::to_wstring(copyErr) + L").";
-            PostLog(L"ERROR: " + errMsg);
-            SendJsonToUi("{\"type\":\"installError\",\"text\":\"" + JsonEscape(Narrow(errMsg)) + "\"}");
-            PostProgress(100, L"Release install failed.");
-        } else {
-            RunPowerShell(
-                L"$c = Get-ChildItem Cert:\\LocalMachine\\My -CodeSigningCert | Where-Object { $_.Subject -eq 'CN=Cronq Local Development' } | Select-Object -First 1; "
-                L"if ($c) { Set-AuthenticodeSignature -FilePath " + PsQuote(installDir + L"\\cronqw.exe") + L" -Certificate $c | Out-Null; "
-                L"Set-AuthenticodeSignature -FilePath " + PsQuote(installDir + L"\\cronqsvc.exe") + L" -Certificate $c | Out-Null; "
-                L"Set-AuthenticodeSignature -FilePath " + PsQuote(installDir + L"\\cronq_dx_hook.dll") + L" -Certificate $c | Out-Null }; "
-                L"Start-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue");
-            WriteStoredReleaseTag(info.tag);
-            SendGitCommitToUi(info, false);
-            PostLog(L"Updated to GitHub Release " + Widen(info.tag) + L"!");
-            PostProgress(100, L"Updated to " + Widen(info.tag) + L"!");
+        PostProgress(100, L"Launching detached updater for " + Widen(info.tag) + L"...");
+        PostLog(L"[UPDATE] Spawning detached helper: " + helperPath);
+        std::wstring cmd = L"\"powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + helperPath + L"\"";
+        STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE,
+                           DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                           nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            Sleep(300);
+            PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
+            g_busy.store(false);
+            return;
         }
+        PostLog(L"[UPDATE] ERROR: Failed spawning detached updater (err=" + std::to_wstring(GetLastError()) + L").");
         SendSysInfo();
         SendJsonToUi("{\"type\":\"done\"}");
         g_busy.store(false);
@@ -1162,7 +1793,7 @@ void RunGitHubUpdateWorker(std::wstring installDir) {
     wchar_t tmp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tmp);
     std::wstring zipPath = std::wstring(tmp) + L"cronqai-main.zip";
-    if (DownloadFile(L"codeload.github.com", L"/SriramGandhiS/cronqai/zip/refs/heads/main", zipPath)) {
+    if (DownloadFile(L"codeload.github.com", OBF_WSTR(L"/SriramGandhiS/cronqai/zip/refs/heads/main"), zipPath)) {
         PostProgress(88, L"Extracting UI assets...");
         DWORD psRc = RunPowerShell(
             L"$ErrorActionPreference = 'Stop'; "
@@ -1172,6 +1803,7 @@ void RunGitHubUpdateWorker(std::wstring installDir) {
             L"if (Test-Path " + PsQuote(installDir + L"\\ui") + L") { Copy-Item $ui " + PsQuote(installDir + L"\\ui\\") + L" -Recurse -Force }; "
             L"if (Test-Path " + PsQuote(SelfDir() + L"\\ui") + L") { Copy-Item (Join-Path $ex 'cronqai-main\\windows\\ui\\launcher.html') " + PsQuote(SelfDir() + L"\\ui\\launcher.html") + L" -Force }; "
             L"Remove-Item $ex -Recurse -Force -ErrorAction SilentlyContinue");
+        DeleteFileW(zipPath.c_str());
         if (psRc == 0) {
             if (!info.sha.empty()) WriteStoredCommitSha(info.sha);
             SendGitCommitToUi(info, false);
@@ -1191,9 +1823,7 @@ void RunGitHubUpdateWorker(std::wstring installDir) {
 }
 
 void SendCrashReport() {
-    wchar_t localApp[MAX_PATH]{};
-    GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
-    std::wstring logDir = std::wstring(localApp) + L"\\Cronq";
+    std::wstring logDir = LauncherDataDir();
     std::string tail;
     auto readTail = [&](const std::wstring& path, size_t maxBytes) {
         std::ifstream f(path);
@@ -1202,6 +1832,7 @@ void SendCrashReport() {
         if (all.size() > maxBytes) all = all.substr(all.size() - maxBytes);
         return all;
     };
+    std::string launchTxt = readTail(logDir + L"\\launcher.log", 4096);
     std::string crashTxt = readTail(logDir + L"\\crash.log", 2048);
     std::string cronqTxt = readTail(logDir + L"\\cronq.log", 4096);
     std::string summary = "✓ No active crashes detected — all systems healthy.";
@@ -1216,10 +1847,281 @@ void SendCrashReport() {
         summary = "⚠ Detected code 740 elevation block -> Click REPAIR / REINSTALL to switch to CronqSvc.";
         hasError = true;
     }
+    if (!launchTxt.empty()) tail += "=== launcher.log ===\n" + launchTxt + "\n";
     if (!crashTxt.empty()) tail += "=== crash.log ===\n" + crashTxt + "\n";
     if (!cronqTxt.empty()) tail += "=== cronq.log ===\n" + cronqTxt + "\n";
     SendJsonToUi("{\"type\":\"crashReport\",\"hasError\":" + std::string(hasError ? "true" : "false") +
                  ",\"summary\":\"" + JsonEscape(summary) + "\",\"tail\":\"" + JsonEscape(tail) + "\"}");
+}
+
+void BackupConfigDialog(const std::wstring& installDir) {
+    wchar_t fileBuf[MAX_PATH] = L"cronq-config-backup.cronqbak";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"Cronq Backup (*.cronqbak)\0*.cronqbak\0INI Files (*.ini)\0*.ini\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"cronqbak";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    ofn.lpstrTitle = L"Backup Cronq Configuration";
+    if (!GetSaveFileNameW(&ofn)) return;
+
+    auto readAll = [](const std::wstring& p) {
+        std::ifstream f(p, std::ios::binary);
+        if (!f.is_open()) return std::string();
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    std::string cfgData = readAll(ConfigIniPath());
+    std::string dxData = readAll(DxTargetsPath(installDir));
+    std::string bundle = "###CRONQ_CONFIG_INI###\n" + cfgData;
+    if (!bundle.empty() && bundle.back() != '\n') bundle.push_back('\n');
+    bundle += "###CRONQ_DX_TARGETS###\n" + dxData;
+
+    std::ofstream out(fileBuf, std::ios::binary | std::ios::trunc);
+    bool ok = false;
+    if (out.is_open()) {
+        out.write(bundle.data(), static_cast<std::streamsize>(bundle.size()));
+        ok = out.good();
+        out.close();
+    }
+    PostLog(ok ? (L"[BACKUP] Saved config backup to " + std::wstring(fileBuf))
+               : (L"[BACKUP] ERROR: Could not write backup to " + std::wstring(fileBuf)));
+    SendJsonToUi(std::string("{\"type\":\"backupResult\",\"ok\":") + (ok ? "true" : "false") +
+                 ",\"path\":\"" + JsonEscape(Narrow(fileBuf)) + "\"}");
+}
+
+void RestoreConfigDialog(const std::wstring& installDir) {
+    wchar_t fileBuf[MAX_PATH]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"Cronq Backup (*.cronqbak;*.ini)\0*.cronqbak;*.ini\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.lpstrTitle = L"Restore Cronq Configuration";
+    if (!GetOpenFileNameW(&ofn)) return;
+
+    std::ifstream in(fileBuf, std::ios::binary);
+    if (!in.is_open()) {
+        PostLog(L"[RESTORE] ERROR: Could not read " + std::wstring(fileBuf));
+        SendJsonToUi("{\"type\":\"restoreResult\",\"ok\":false}");
+        return;
+    }
+    std::string rawContent((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    std::string content;
+    content.reserve(rawContent.size());
+    for (size_t i = 0; i < rawContent.size(); ++i) {
+        if (rawContent[i] == '\r') {
+            content.push_back('\n');
+            if (i + 1 < rawContent.size() && rawContent[i + 1] == '\n') ++i;
+        } else {
+            content.push_back(rawContent[i]);
+        }
+    }
+
+    const std::string hdrCfg = "###CRONQ_CONFIG_INI###\n";
+    const std::string hdrDx = "###CRONQ_DX_TARGETS###\n";
+    std::string cfgData, dxData;
+    bool hasDx = false;
+    size_t pCfg = content.find(hdrCfg);
+    size_t pDx = content.find(hdrDx);
+    if (pCfg != std::string::npos || pDx != std::string::npos) {
+        if (pCfg == std::string::npos || pDx == std::string::npos || pDx <= pCfg) {
+            PostLog(L"[RESTORE] ERROR: Backup file markers are malformed.");
+            SendJsonToUi("{\"type\":\"restoreResult\",\"ok\":false}");
+            return;
+        }
+        size_t s = pCfg + hdrCfg.size();
+        cfgData = content.substr(s, pDx - s);
+        dxData = content.substr(pDx + hdrDx.size());
+        hasDx = true;
+    } else {
+        cfgData = content;
+    }
+    auto isValidIni = [](const std::string& text) {
+        if (text.find("###CRONQ_") != std::string::npos) return false;
+        bool hasSection = false, hasKv = false;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t nl = text.find('\n', pos);
+            std::string line = (nl == std::string::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
+            pos = (nl == std::string::npos) ? text.size() : (nl + 1);
+            size_t b = 0; while (b < line.size() && (line[b] == ' ' || line[b] == '\t')) ++b;
+            size_t e = line.size(); while (e > b && (line[e - 1] == ' ' || line[e - 1] == '\t')) --e;
+            if (b == e || line[b] == ';' || line[b] == '#') continue;
+            if (line[b] == '[' && line[e - 1] == ']' && e - b > 2) hasSection = true;
+            else if (line.find('=', b) != std::string::npos && line.find('=', b) > b && line.find('=', b) < e) hasKv = true;
+        }
+        return hasSection && hasKv;
+    };
+    if (!isValidIni(cfgData)) {
+        PostLog(L"[RESTORE] ERROR: Invalid backup/INI content — missing [Section] or key=value entries.");
+        SendJsonToUi("{\"type\":\"restoreResult\",\"ok\":false}");
+        return;
+    }
+    bool ok = false;
+    std::ofstream cOut(ConfigIniPath(), std::ios::binary | std::ios::trunc);
+    if (cOut.is_open()) {
+        cOut.write(cfgData.data(), static_cast<std::streamsize>(cfgData.size()));
+        ok = cOut.good();
+        cOut.close();
+    }
+    if (ok && hasDx) {
+        std::wstring dxPath = DxTargetsPath(installDir);
+        if (lg::IsPortableMode() || (!installDir.empty() && DirExists(installDir))) {
+            std::ofstream tOut(dxPath, std::ios::binary | std::ios::trunc);
+            if (tOut.is_open()) {
+                tOut.write(dxData.data(), static_cast<std::streamsize>(dxData.size()));
+                tOut.close();
+            }
+        }
+    }
+    if (ok) {
+        const bool portable = lg::IsPortableMode();
+        std::string hook = ReadIniStr(L"Launcher", L"dx_hook_mode", portable ? L"off" : L"auto", ConfigIniPath());
+        ApplyDxHookFlag(installDir, (_stricmp(hook.c_str(), "off") == 0) ? "off" : "auto");
+        std::string as = ReadIniStr(L"Launcher", L"auto_start", L"false", ConfigIniPath());
+        if (!portable) ApplyAutoStartPolicy(_stricmp(as.c_str(), "true") == 0 || as == "1");
+        if (FileExists(installDir + L"\\cronq.exe")) RunProcessWait(installDir + L"\\cronq.exe", L"--reload-config");
+        SendCurrentConfig(installDir);
+        SendSysInfo();
+    }
+    PostLog(ok ? (L"[RESTORE] Restored configuration from " + std::wstring(fileBuf))
+               : (L"[RESTORE] ERROR: Failed writing restored config."));
+    SendJsonToUi(std::string("{\"type\":\"restoreResult\",\"ok\":") + (ok ? "true" : "false") +
+                 ",\"path\":\"" + JsonEscape(Narrow(fileBuf)) + "\"}");
+}
+
+void CleanCacheAndLogs() {
+    size_t filesRemoved = 0;
+    uint64_t bytesFreed = 0;
+    auto deleteFileCounted = [&](const std::wstring& path) {
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) && !(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            uint64_t sz = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+            if (DeleteFileW(path.c_str())) {
+                ++filesRemoved;
+                bytesFreed += sz;
+            }
+        }
+    };
+    auto cleanDirRecursive = [&](auto&& self, const std::wstring& dir) -> void {
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            std::wstring p = dir + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                self(self, p);
+                RemoveDirectoryW(p.c_str());
+            } else {
+                deleteFileCounted(p);
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    };
+
+    auto cleanLogsIn = [&](const std::wstring& dir) {
+        if (!DirExists(dir)) return;
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            std::wstring name = fd.cFileName;
+            std::wstring low = name;
+            std::transform(low.begin(), low.end(), low.begin(), ::towlower);
+            // Strictly preserve config.ini, dx_targets.txt, license.dat, session.key, .active_session, used_nonces.txt.
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (low == L"snaps" || low == L"screenshots" || low == L"cache") cleanDirRecursive(cleanDirRecursive, dir + L"\\" + name);
+            } else {
+                if (low == L"launcher.log" || low == L"cronq.log" || low == L"crash.log" ||
+                    low.find(L"cronq.log.") == 0 || low.find(L"snap_") == 0 ||
+                    (low.size() > 4 && low.substr(low.size() - 4) == L".dmp") ||
+                    (low.size() > 4 && low.substr(low.size() - 4) == L".old")) {
+                    deleteFileCounted(dir + L"\\" + name);
+                }
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    };
+
+    cleanLogsIn(LauncherDataDir());
+    if (!lg::IsPortableMode()) {
+        wchar_t appData[MAX_PATH]{};
+        GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+        if (appData[0]) cleanLogsIn(std::wstring(appData) + L"\\cronq");
+    }
+
+    wchar_t tmp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmp);
+    std::wstring tmpDir(tmp);
+    WIN32_FIND_DATAW tfd{};
+    HANDLE th = FindFirstFileW((tmpDir + L"cronq*").c_str(), &tfd);
+    if (th != INVALID_HANDLE_VALUE) {
+        do {
+            std::wstring name = tfd.cFileName;
+            std::wstring low = name;
+            std::transform(low.begin(), low.end(), low.begin(), ::towlower);
+            if (low == L"cronq_updater.ps1" || low.find(L"cronqai") == 0) {
+                std::wstring full = tmpDir + name;
+                if (tfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                    cleanDirRecursive(cleanDirRecursive, full);
+                    RemoveDirectoryW(full.c_str());
+                } else {
+                    deleteFileCounted(full);
+                }
+            }
+        } while (FindNextFileW(th, &tfd));
+        FindClose(th);
+    }
+
+    double kb = static_cast<double>(bytesFreed) / 1024.0;
+    char msg[160];
+    snprintf(msg, sizeof(msg), "Cleaned %zu file(s) (%.1f KB freed). config.ini & license.dat preserved.", filesRemoved, kb);
+    PostLog(L"[CLEAN] " + Widen(msg));
+    SendCrashReport();
+    SendJsonToUi("{\"type\":\"cacheCleaned\",\"files\":" + std::to_string(filesRemoved) +
+                 ",\"message\":\"" + JsonEscape(msg) + "\"}");
+}
+
+void SafeExitStopService(const std::wstring& installDir) {
+    lg::ClearActiveSession();
+    PostLog(L"[SAFE EXIT] Active session cleared.");
+    if (FileExists(installDir + L"\\cronq.exe")) {
+        RunProcessWait(installDir + L"\\cronq.exe", L"kill");
+    }
+    for (int i = 0; i < 10 && IsProcessRunningByName(L"cronqw.exe"); ++i) Sleep(250);
+    if (IsProcessRunningByName(L"cronqw.exe")) {
+        RunPowerShell(L"taskkill /F /IM cronqw.exe 2>$null");
+    }
+    if (!lg::IsPortableMode()) {
+        SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+        bool stoppedViaScm = false;
+        if (scm) {
+            SC_HANDLE svc = OpenServiceW(scm, L"CronqSvc", SERVICE_STOP | SERVICE_QUERY_STATUS);
+            if (svc) {
+                SERVICE_STATUS ss{};
+                if (ControlService(svc, SERVICE_CONTROL_STOP, &ss)) stoppedViaScm = true;
+                CloseServiceHandle(svc);
+            }
+            CloseServiceHandle(scm);
+        }
+        if (!stoppedViaScm) {
+            RunPowerShell(L"Stop-Service -Name 'CronqSvc' -Force -ErrorAction SilentlyContinue");
+        }
+        for (int i = 0; i < 12 && CheckCronqSvcRunning(); ++i) Sleep(250);
+    }
+    SendSysInfo();
+    std::string summary = lg::IsPortableMode()
+                              ? "Safe Exit complete — session cleared and Cronq stopped."
+                              : "Safe Exit complete — session cleared, Cronq & CronqSvc stopped.";
+    PostLog(L"[SAFE EXIT] " + Widen(summary));
+    SendJsonToUi("{\"type\":\"safeExitDone\",\"ok\":true,\"message\":\"" + JsonEscape(summary) + "\"}");
 }
 
 void HandleWebMessage(const std::string& json) {
@@ -1228,26 +2130,88 @@ void HandleWebMessage(const std::string& json) {
     std::string type = fields["type"];
     if (type == "init") {
         SendSysInfo();
-        SendCurrentConfig(g_sys.existingDir.empty() ? L"C:\\Program Files\\Cronq" : g_sys.existingDir);
+        SendCurrentConfig(g_sys.existingDir.empty() ? (lg::IsPortableMode() ? SelfDir() : L"C:\\Program Files\\Cronq") : g_sys.existingDir);
         SendCrashReport();
+        RunLicenseEvaluation("");
         std::wstring existingDir = g_sys.existingDir;
-        std::thread([existingDir]() {
+        SpawnWorker([existingDir]() {
             GitCommitInfo info = FetchLatestGitInfo();
+            if (g_shuttingDown.load()) return;
             if (info.ok) {
-                SendGitCommitToUi(info, IsUpdateAvailable(existingDir, info));
+                bool upd = !g_justUpdated && IsUpdateAvailable(existingDir, info);
+                SendGitCommitToUi(info, upd);
             } else {
-                SendJsonToUi("{\"type\":\"gitInfo\",\"text\":\"Offline / unreachable\",\"sha\":\"\",\"message\":\"Could not reach api.github.com\",\"updateAvailable\":false}");
+                SendJsonToUi("{\"type\":\"gitInfo\",\"text\":\"Offline / unreachable\",\"sha\":\"\",\"message\":\"Could not reach GitHub\",\"updateAvailable\":false,\"checked\":true}");
             }
-        }).detach();
+            RunLicenseEvaluation("");
+        });
+    } else if (type == "copyHwid") {
+        if (g_hwid.empty()) g_hwid = lg::ComputeHwidHash();
+        bool ok = CopyTextToClipboard(Widen(g_hwid));
+        PostLog(ok ? (L"[HWID] Copied HWID to clipboard: " + Widen(g_hwid)) : L"[HWID] ERROR: Clipboard busy.");
+        SendJsonToUi(ok ? "{\"type\":\"hwidCopied\",\"ok\":true}" : "{\"type\":\"hwidCopied\",\"ok\":false}");
+    } else if (type == "activateKey") {
+        RunLicenseEvaluation(fields["key"]);
+    } else if (type == "retryManifest") {
+        std::wstring existingDir = g_sys.existingDir;
+        SpawnWorker([existingDir]() {
+            GitCommitInfo info = FetchLatestGitInfo();
+            if (g_shuttingDown.load()) return;
+            if (info.ok) SendGitCommitToUi(info, IsUpdateAvailable(existingDir, info));
+            RunLicenseEvaluation("");
+        });
     } else if (type == "saveSettings") {
-        std::wstring dir = Widen(fields["dir"]);
+        std::wstring dir = lg::IsPortableMode() ? SelfDir() : Widen(fields["dir"]);
         if (dir.empty()) dir = L"C:\\Program Files\\Cronq";
         bool ok = ApplyLauncherConfig(fields["lowEnd"] == "true", fields["opacity"], fields["corner"], fields["mode"],
                                       fields["keyMode"], fields["speed"], dir, fields["dxTargets"],
                                       fields["hkToggle"], fields["hkMode"], fields["hkGhost"],
-                                      fields["hkSnap"], fields["hkWriter"], fields["hkShield"] != "false");
+                                      fields["hkSnap"], fields["hkWriter"], fields["hkShield"] != "false",
+                                      fields["autoStart"] == "true", fields["autoLaunch"] == "true",
+                                      fields["updateChannel"], fields["dxHookMode"]);
         if (ok) PostLog(L"Saved & hot-reloaded config.ini.");
+        SendSysInfo();
         SendJsonToUi(ok ? "{\"type\":\"saved\"}" : "{\"type\":\"saveError\"}");
+    } else if (type == "setAutoStart") {
+        if (lg::IsPortableMode()) {
+            SendJsonToUi("{\"type\":\"autoStartError\",\"enabled\":false,\"message\":\"Auto-start is disabled in Portable Mode.\"}");
+            return;
+        }
+        std::string prevStr = ReadIniStr(L"Launcher", L"auto_start", L"false", ConfigIniPath());
+        bool prevOn = (_stricmp(prevStr.c_str(), "true") == 0 || prevStr == "1");
+        bool on = (fields["enabled"] == "true");
+        if (!ApplyAutoStartPolicy(on)) {
+            SendSysInfo();
+            SendJsonToUi(std::string("{\"type\":\"autoStartError\",\"enabled\":") + (prevOn ? "true" : "false") +
+                         ",\"message\":\"Failed updating CronqSvc startup type (requires Administrator).\"}");
+            return;
+        }
+        WritePrivateProfileStringW(L"Launcher", L"auto_start", on ? L"true" : L"false", ConfigIniPath().c_str());
+        SendSysInfo();
+        SendJsonToUi("{\"type\":\"saved\"}");
+    } else if (type == "setChannel") {
+        std::string ch = (_stricmp(fields["channel"].c_str(), "beta") == 0) ? "beta" : "stable";
+        WritePrivateProfileStringW(L"Launcher", L"update_channel", Widen(ch).c_str(), ConfigIniPath().c_str());
+        PostLog(L"[UPDATE] Update channel switched to: " + Widen(ch));
+        std::wstring existingDir = g_sys.existingDir;
+        SpawnWorker([existingDir]() {
+            GitCommitInfo info = FetchLatestGitInfo();
+            if (!g_shuttingDown.load() && info.ok) SendGitCommitToUi(info, IsUpdateAvailable(existingDir, info));
+        });
+    } else if (type == "backupConfig") {
+        std::wstring dir = lg::IsPortableMode() ? SelfDir() : Widen(fields["dir"]);
+        if (dir.empty()) dir = L"C:\\Program Files\\Cronq";
+        BackupConfigDialog(dir);
+    } else if (type == "restoreConfig") {
+        std::wstring dir = lg::IsPortableMode() ? SelfDir() : Widen(fields["dir"]);
+        if (dir.empty()) dir = L"C:\\Program Files\\Cronq";
+        RestoreConfigDialog(dir);
+    } else if (type == "cleanCache") {
+        CleanCacheAndLogs();
+    } else if (type == "safeExit") {
+        std::wstring dir = lg::IsPortableMode() ? SelfDir() : Widen(fields["dir"]);
+        if (dir.empty()) dir = L"C:\\Program Files\\Cronq";
+        SpawnWorker([dir]() { SafeExitStopService(dir); });
     } else if (type == "browse") {
         BROWSEINFOW bi{};
         bi.hwndOwner = g_hwnd;
@@ -1266,21 +2230,32 @@ void HandleWebMessage(const std::string& json) {
         if (!g_sys.existingDir.empty()) PostLog(L"Found existing install: " + g_sys.existingDir);
         else PostLog(L"No previous installation found.");
     } else if (type == "install" && !g_busy.load()) {
+        if (lg::IsPortableMode()) {
+            PostLog(L"[INSTALL] Skipped — Portable Mode runs directly from its folder without installation.");
+            SendJsonToUi("{\"type\":\"done\"}");
+            return;
+        }
         std::wstring dir = Widen(fields["dir"]);
         if (dir.empty()) dir = L"C:\\Program Files\\Cronq";
-        bool a = fields["autoStart"] != "false";
+        bool a = (fields["autoStart"] == "true");
         bool u = fields["uiAccess"] != "false";
         bool l = fields["lowEnd"] == "true";
         bool s = fields["shortcuts"] != "false";
         g_busy.store(true);
         g_startTick = GetTickCount64();
-        std::thread(RunInstallWorker, dir, a, u, l, s).detach();
+        SpawnWorker([dir, a, u, l, s]() { RunInstallWorker(dir, a, u, l, s); });
     } else if (type == "updateGit" && !g_busy.load()) {
-        std::wstring dir = Widen(fields["dir"]);
+        std::wstring dir = lg::IsPortableMode() ? SelfDir() : Widen(fields["dir"]);
         if (dir.empty()) dir = L"C:\\Program Files\\Cronq";
         g_busy.store(true);
         g_startTick = GetTickCount64();
-        std::thread(RunGitHubUpdateWorker, dir).detach();
+        SpawnWorker([dir]() { RunGitHubUpdateWorker(dir); });
+    } else if (type == "checkUpdate") {
+        std::wstring existingDir = g_sys.existingDir;
+        SpawnWorker([existingDir]() {
+            GitCommitInfo info = FetchLatestGitInfo();
+            if (!g_shuttingDown.load() && info.ok) SendGitCommitToUi(info, IsUpdateAvailable(existingDir, info));
+        });
     } else if (type == "openUrl") {
         std::wstring url = Widen(fields["url"]);
         OpenExternalUrl(url);
@@ -1288,16 +2263,72 @@ void HandleWebMessage(const std::string& json) {
         SendCrashReport();
         PostLog(L"Logs refreshed.");
     } else if (type == "launch") {
-        std::wstring dir = Widen(fields["dir"]);
+        lg::GateResult gate = RunLicenseEvaluation("");
+        if (!gate.allowed) {
+            PostLog(L"[LAUNCH] Blocked: " + Widen(gate.message));
+            return;
+        }
+        std::wstring dir = lg::IsPortableMode() ? SelfDir() : Widen(fields["dir"]);
         if (dir.empty()) dir = L"C:\\Program Files\\Cronq";
         std::wstring exe = dir + L"\\cronqw.exe";
-        if (FileExists(exe)) {
-            INT_PTR rc = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), L"--show", dir.c_str(), SW_HIDE));
-            if (rc > 32) PostLog(L"Launched " + exe);
-            else PostLog(L"ERROR: Failed to launch " + exe + L" (code " + std::to_wstring(rc) + L").");
-        } else {
+        if (!FileExists(exe)) {
             PostLog(L"Not installed yet — click Install / Repair first.");
+            return;
         }
+#ifdef NDEBUG
+        if (lg::IsDebuggerAttached()) {
+            PostLog(L"[LAUNCH] ERROR: Debugger detected during launch.");
+            return;
+        }
+        if (!lg::IsPortableMode()) {
+            const std::wstring hookDll = dir + L"\\cronq_dx_hook.dll";
+            const std::wstring svcExe = dir + L"\\cronqsvc.exe";
+            if (FileExists(hookDll) && !lg::VerifyAuthenticodeSignature(hookDll)) {
+                PostLog(L"[LAUNCH] ERROR: Authenticode integrity check failed for cronq_dx_hook.dll.");
+                return;
+            }
+            if (FileExists(svcExe) && !lg::VerifyAuthenticodeSignature(svcExe)) {
+                PostLog(L"[LAUNCH] ERROR: Authenticode integrity check failed for cronqsvc.exe.");
+                return;
+            }
+        }
+#endif
+        int64_t nowUtc = lg::UnixNowUtc();
+        std::string token;
+        if (!lg::MintLaunchToken(g_hwid, nowUtc, &token)) {
+            PostLog(L"[LAUNCH] ERROR: Could not mint launch token.");
+            return;
+        }
+        lg::Manifest mf;
+        {
+            std::lock_guard<std::mutex> lk(g_stateMu);
+            mf = g_manifest;
+        }
+        lg::WriteActiveSession(g_hwid, nowUtc, lg::kActiveSessionTtlSeconds, gate.usedOverride, mf.minVersion);
+        std::wstring args = OBF_WSTR(L"--launch-token=") + Widen(token) + L" --show";
+        std::wstring cmdLine = L"\"" + exe + L"\" " + args;
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        BOOL spawned = CreateProcessW(exe.c_str(), &cmdLine[0], nullptr, nullptr, FALSE,
+                                      DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+                                      nullptr, dir.c_str(), &si, &pi);
+        if (spawned) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else {
+            INT_PTR rc = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), args.c_str(), dir.c_str(), SW_HIDE));
+            if (rc <= 32) {
+                PostLog(L"[LAUNCH] ERROR: Failed to launch " + exe + L" (code " + std::to_wstring(rc) + L").");
+                return;
+            }
+        }
+        AppendLauncherLog(L"[LAUNCH] Spawned detached " + exe + L" — exiting launcher immediately.");
+        if (g_controller) { g_controller->Close(); g_controller.Reset(); }
+        g_webview.Reset();
+        PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
     }
 }
 
@@ -1321,10 +2352,7 @@ void InitWebView(HWND hwnd) {
     auto create = reinterpret_cast<CreateEnvFn>(GetProcAddress(g_loader, "CreateCoreWebView2EnvironmentWithOptions"));
     if (!create) return;
 
-    wchar_t localApp[MAX_PATH]{};
-    GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
-    std::wstring udf = std::wstring(localApp) + L"\\cronq\\launcher-wv";
-    CreateDirectoryW((std::wstring(localApp) + L"\\cronq").c_str(), nullptr);
+    std::wstring udf = LauncherDataDir() + L"\\launcher-wv";
     CreateDirectoryW(udf.c_str(), nullptr);
 
     auto envCb = new Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>(
@@ -1388,19 +2416,37 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
-        case WM_DESTROY:
+        case WM_DESTROY: {
+            g_shuttingDown.store(true);
+            MSG qm{};
+            while (PeekMessageW(&qm, hwnd, WM_LAUNCHER_JSON, WM_LAUNCHER_JSON, PM_REMOVE)) {
+                delete reinterpret_cast<std::wstring*>(qm.lParam);
+            }
             if (g_controller) g_controller->Close();
             g_webview.Reset();
             g_controller.Reset();
             PostQuitMessage(0);
             return 0;
+        }
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 }  // namespace
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
+    HANDLE singleMutex = CreateMutexW(nullptr, TRUE, L"Local\\CronqLauncherSingle");
+    if (singleMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (HWND existing = FindWindowW(kClassName, nullptr)) {
+            ShowWindow(existing, SW_RESTORE);
+            SetForegroundWindow(existing);
+        }
+        CloseHandle(singleMutex);
+        return 0;
+    }
+    if (cmdLine && wcsstr(cmdLine, L"--updated")) g_justUpdated = true;
+    std::wstring oldSelf = SelfExePath() + L".old";
+    if (!oldSelf.empty()) DeleteFileW(oldSelf.c_str());
     if (HMODULE u32 = GetModuleHandleW(L"user32.dll")) {
         using SetDpiFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
         if (auto fn = reinterpret_cast<SetDpiFn>(GetProcAddress(u32, "SetProcessDpiAwarenessContext"))) {
@@ -1438,6 +2484,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    g_shuttingDown.store(true);
+    for (int i = 0; i < 48 && g_activeWorkers.load() > 0; ++i) Sleep(25);
+    if (singleMutex) CloseHandle(singleMutex);
     CoUninitialize();
+    if (g_activeWorkers.load() > 0) ExitProcess(0);
     return 0;
 }

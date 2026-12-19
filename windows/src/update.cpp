@@ -17,9 +17,9 @@ namespace update {
 namespace {
 
 constexpr wchar_t kHost[] = L"api.github.com";
-constexpr wchar_t kLatestPath[] = L"/repos/savenXD/Linux-Handy-overlay/releases/latest";
-constexpr char kDownloadBase[] = "https://github.com/savenXD/Linux-Handy-overlay/releases/download/";
-constexpr char kSetupName[] = "cronq-setup.exe";
+constexpr wchar_t kLatestPath[] = L"/repos/SriramGandhiS/cronqai/releases/latest";
+constexpr char kDownloadBase[] = "https://github.com/SriramGandhiS/cronqai/releases/download/";
+constexpr char kSetupName[] = "Cronq-win64.zip";
 constexpr size_t kMaxDownload = 200u * 1024u * 1024u;
 
 struct Internet {
@@ -124,50 +124,23 @@ int Run(bool assumeYes) {
         return 0;
     }
     printf("Cronq %s is available (you have %s).\n", tag.c_str(), CRONQ_VERSION);
-    if (!assumeYes && !AskYes("Download and install it now?")) {
-        printf("Not updated.\n");
-        return 0;
-    }
-
-    const std::string base = std::string(kDownloadBase) + tag + "/";
-    std::string sums, setup;
-    if (!Get(base + "SHA256SUMS.txt", &sums, &status)) {
-        fprintf(stderr, "Could not download the checksum file (HTTP %lu).\n", (unsigned long)status);
-        return 1;
-    }
-    const std::string expected = update_logic::Sha256For(sums, kSetupName);
-    if (expected.empty()) {
-        fprintf(stderr, "The release has no checksum for %s; not installing.\n", kSetupName);
-        return 1;
-    }
-    printf("Downloading %s...\n", kSetupName);
-    if (!Get(base + kSetupName, &setup, &status)) {
-        fprintf(stderr, "Download failed (HTTP %lu).\n", (unsigned long)status);
-        return 1;
-    }
-    if (Sha256Hex(setup) != expected) {
-        fprintf(stderr, "The download does not match the published checksum; not installing.\n");
-        return 1;
-    }
-
-    wchar_t tmp[MAX_PATH] = {};
-    if (!GetTempPathW(MAX_PATH, tmp)) return 1;
-    const std::wstring path = std::wstring(tmp) + L"cronq-setup-" + Widen(tag) + L".exe";
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    DWORD written = 0;
-    bool saved = file != INVALID_HANDLE_VALUE &&
-                 WriteFile(file, setup.data(), static_cast<DWORD>(setup.size()), &written, nullptr) &&
-                 written == setup.size();
-    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-    if (!saved) {
-        fprintf(stderr, "Could not save the installer.\n");
-        DeleteFileW(path.c_str());
-        return 1;
-    }
-    printf("Checksum verified. Starting the installer (it closes the running Cronq itself).\n");
-    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-        fprintf(stderr, "Could not start the installer: %s\n", Narrow(path).c_str());
-        return 1;
+    printf("Download %s from %s%s/ or run CronqLauncher.exe to verify SHA-256 and update.\n",
+           kSetupName, kDownloadBase, tag.c_str());
+    wchar_t selfPath[MAX_PATH]{};
+    DWORD n = GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
+    if (n && n < MAX_PATH) {
+        std::wstring s(selfPath, n);
+        size_t slash = s.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            std::wstring launcher = s.substr(0, slash + 1) + L"CronqLauncher.exe";
+            if (GetFileAttributesW(launcher.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                if (!assumeYes && !AskYes("Open CronqLauncher.exe now?")) return 0;
+                if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", launcher.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                    fprintf(stderr, "Could not start CronqLauncher.exe.\n");
+                    return 1;
+                }
+            }
+        }
     }
     return 0;
 }

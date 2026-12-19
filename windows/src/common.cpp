@@ -1,4 +1,5 @@
 #include "common.h"
+#include "license_gate.h"
 #include "log_rotate.h"
 
 #include <cstdarg>
@@ -64,12 +65,16 @@ static std::wstring EnsureAppDir(const wchar_t* envName, const wchar_t* fallback
 }
 
 std::wstring DataDir() {
-    static std::wstring dir = EnsureAppDir(L"LOCALAPPDATA", L"\\AppData\\Local");
+    static std::wstring dir = license_gate::IsPortableMode()
+                                  ? license_gate::PortableDataDir()
+                                  : EnsureAppDir(L"LOCALAPPDATA", L"\\AppData\\Local");
     return dir;
 }
 
 std::wstring ConfigDir() {
-    static std::wstring dir = EnsureAppDir(L"APPDATA", L"\\AppData\\Roaming");
+    static std::wstring dir = license_gate::IsPortableMode()
+                                  ? license_gate::PortableDataDir()
+                                  : EnsureAppDir(L"APPDATA", L"\\AppData\\Roaming");
     return dir;
 }
 

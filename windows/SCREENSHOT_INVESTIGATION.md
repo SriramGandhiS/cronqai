@@ -48,12 +48,12 @@ that perspective was not an actual external consultation.
 
 The implemented work was committed as
 `2e70af8e894c09d5772305de2a75dd3ded0b5748` and published as
-[v1.3.0](https://github.com/savenXD/Linux-Handy-overlay/releases/tag/v1.3.0).
-The repository's canonical name is `savenXD/Linux-Handy-overlay`; the older
-`Linux-SEA-Cheat` remote redirects there.
+[v1.3.0](https://github.com/SriramGandhiS/cronqai/releases/tag/v1.3.0).
+The repository's canonical name is `SriramGandhiS/cronqai`; historical
+records are preserved below.
 
-- [Main Windows build](https://github.com/savenXD/Linux-Handy-overlay/actions/runs/43388015224)
-  and [tag/release build](https://github.com/savenXD/Linux-Handy-overlay/actions/runs/43388333352)
+- [Main Windows build](https://github.com/SriramGandhiS/cronqai/actions)
+and [release builds](https://github.com/SriramGandhiS/cronqai/releases)
   completed successfully, including MSVC compilation, CTest, installer-script and
   purge regressions, and Inno Setup packaging.
 - The release publishes `cronq-setup.exe` and `SHA256SUMS.txt`. The downloaded
@@ -62,7 +62,7 @@ The repository's canonical name is `savenXD/Linux-Handy-overlay`; the older
 - The live [download frontend](https://ctcode.vercel.app) was compared with
   `frontend/index.html`. Its existing double-click error-label/secret-code flow
   was verified to resolve the stable
-  [latest installer URL](https://github.com/savenXD/Linux-Handy-overlay/releases/latest/download/cronq-setup.exe).
+  [latest installer URL](https://github.com/SriramGandhiS/cronqai/releases/latest/download/cronq-setup.exe).
   The installer downloaded through that URL matched the published checksum.
 - A source push alone does not replace the installer. Future releases must
   publish the correctly named asset and be marked Latest. See

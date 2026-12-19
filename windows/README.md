@@ -9,7 +9,7 @@ and docking across a restart. ChatGPT styling is tested with a local fixture; li
 application-specific behavior can still require adjustments. See [release notes](v1.3.0.md) and
 [PARITY.md](PARITY.md) for evidence and limits.
 
-[Download the latest Windows installer](https://github.com/savenXD/Linux-Handy-overlay/releases/latest/download/cronq-setup.exe).
+[Download the latest Windows release](https://github.com/SriramGandhiS/cronqai/releases/latest).
 
 **Known screenshot issue (2026-11-13):** the user reports that v1.3.0's proposed
 capture solutions still do not capture Deepak's protected focus/Pomodoro app.

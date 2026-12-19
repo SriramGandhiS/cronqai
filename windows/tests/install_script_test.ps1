@@ -22,7 +22,34 @@ function Set-ItemProperty {
     if (-not $script:keyExists) { throw 'Run key missing' }
     $script:values[$Name] = $Value
 }
+function Remove-ItemProperty {
+    param($Path, $Name, $ErrorAction)
+    if ($script:values.ContainsKey($Name)) { $script:values.Remove($Name) }
+}
+function Get-Service { param($Name, $ErrorAction) return $null }
 
+$EnableAutoStart = $false
+$script:keyExists = $true
+$script:createCalls = 0
+$script:values = @{ OtherStartup = 'keep this command'; Cronq = 'old command'; CronqLauncher = 'old launcher' }
+& $autostart
+if ($script:createCalls -ne 0 -or $script:values['OtherStartup'] -ne 'keep this command') {
+    throw 'Default install clobbered Run key or lost another startup entry'
+}
+if ($script:values.ContainsKey('Cronq') -or $script:values.ContainsKey('CronqLauncher')) {
+    throw 'Default install with auto_start=false left Cronq Run entries behind'
+}
+Write-Output 'PASS: default install removes Cronq autostart and keeps existing entries'
+
+$EnableAutoStart = $false
+$script:keyExists = $false
+$script:createCalls = 0
+$script:values = @{}
+& $autostart
+if ($script:createCalls -ne 0) { throw 'Default install unnecessarily created missing Run key' }
+Write-Output 'PASS: default install does not create missing Run key'
+
+$EnableAutoStart = $true
 $script:keyExists = $true
 $script:createCalls = 0
 $script:values = @{ OtherStartup = 'keep this command'; Cronq = 'old command' }
@@ -31,14 +58,15 @@ if ($script:createCalls -ne 0 -or $script:values['OtherStartup'] -ne 'keep this 
     throw 'Installation replaced an existing Run key or lost another startup entry'
 }
 if ($script:values['Cronq'] -ne '"C:\Fixture\Cronq\cronqw.exe" --supervise') { throw 'Incorrect Cronq startup command' }
-Write-Output 'PASS: existing startup entries survive developer installation'
+Write-Output 'PASS: existing startup entries survive opt-in autostart installation'
 
+$EnableAutoStart = $true
 $script:keyExists = $false
 $script:createCalls = 0
 $script:values = @{}
 & $autostart
 if ($script:createCalls -ne 1 -or -not $script:values.ContainsKey('Cronq')) { throw 'Missing Run key was not created' }
-Write-Output 'PASS: a missing Run key is created and configured'
+Write-Output 'PASS: a missing Run key is created when autostart is enabled'
 
 . (Join-Path $PSScriptRoot '../installer/process.ps1')
 $InstallDir = [IO.Path]::Combine($PSScriptRoot, 'Fixture', 'Cronq')

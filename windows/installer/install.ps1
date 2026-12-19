@@ -3,6 +3,9 @@
   Developer installation script for Cronq (Windows).
   Mirrors Linux install.sh. Installs to %LOCALAPPDATA%\Programs\Cronq.
 #>
+param(
+    [switch]$EnableAutoStart
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -47,6 +50,10 @@ if (-not (Test-Path $InstallDir)) {
 # Copy executables and libraries
 Copy-Item (Join-Path $BinDir "cronq.exe") -Destination $InstallDir -Force
 Copy-Item (Join-Path $BinDir "cronqw.exe") -Destination $InstallDir -Force
+foreach ($extra in @('cronqw_uia.exe', 'cronqsvc.exe', 'cronq_dx_hook.dll', 'CronqLauncher.exe')) {
+    $ep = Join-Path $BinDir $extra
+    if (Test-Path $ep -PathType Leaf) { Copy-Item $ep -Destination $InstallDir -Force }
+}
 
 $LoaderDll = Join-Path $BinDir "WebView2Loader.dll"
 if (Test-Path $LoaderDll) {
@@ -61,25 +68,49 @@ if (Test-Path $UiSrc) {
     $UiDest = Join-Path $InstallDir "ui"
     if (Test-Path $UiDest) { Remove-Item -Recurse -Force $UiDest }
     Copy-Item -Path $UiSrc -Destination $UiDest -Recurse -Force
+    Get-ChildItem -Path $UiDest -Recurse -Include '*.pdb','*CronqAdmin*' -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 }
 
-# Create Start Menu shortcut
+# Create Start Menu shortcut (points at CronqLauncher.exe when present so launch-token gate runs)
 $StartMenuDir = [Environment]::GetFolderPath('Programs')
 $ShortcutPath = Join-Path $StartMenuDir "Cronq.lnk"
 $WshShell = New-Object -ComObject WScript.Shell
 $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
-$Shortcut.TargetPath = Join-Path $InstallDir "cronqw.exe"
+$LauncherPath = Join-Path $InstallDir "CronqLauncher.exe"
+$Shortcut.TargetPath = if (Test-Path $LauncherPath) { $LauncherPath } else { Join-Path $InstallDir "cronqw.exe" }
 $Shortcut.WorkingDirectory = $InstallDir
 $Shortcut.Description = "Cronq - Always-on-top overlay"
 $Shortcut.Save()
 Write-Host "Created Start Menu shortcut: $ShortcutPath"
 
-# Configure Autostart Run key
+# Configure Autostart Run key (default OFF unless -EnableAutoStart is passed)
 $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey | Out-Null }
-$OverlayCmd = "`"$InstallDir\cronqw.exe`" --supervise"
-Set-ItemProperty -Path $RunKey -Name "Cronq" -Value $OverlayCmd
-Write-Host "Configured autostart in HKCU Run key."
+if ($EnableAutoStart) {
+    if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey | Out-Null }
+    $OverlayCmd = "`"$InstallDir\cronqw.exe`" --supervise"
+    Set-ItemProperty -Path $RunKey -Name "Cronq" -Value $OverlayCmd
+    Write-Host "Configured autostart in HKCU Run key."
+} else {
+    if (Test-Path $RunKey) {
+        Remove-ItemProperty -Path $RunKey -Name "Cronq" -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $RunKey -Name "CronqLauncher" -ErrorAction SilentlyContinue
+    }
+    Write-Host "Auto-start disabled by default (removed any Cronq Run entry)."
+}
+
+# Remove any Startup folder shortcuts when auto-start is OFF
+if (-not $EnableAutoStart) {
+    $StartupDir = [Environment]::GetFolderPath('Startup')
+    if ($StartupDir -and (Test-Path $StartupDir)) {
+        foreach ($lnk in @('Cronq.lnk', 'CronqLauncher.lnk', "SRIRAMGANDHI'S TOOLKIT.lnk")) {
+            $lp = Join-Path $StartupDir $lnk
+            if (Test-Path $lp) { Remove-Item -Path $lp -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    if (Get-Service -Name 'CronqSvc' -ErrorAction SilentlyContinue) {
+        try { sc.exe config CronqSvc start= demand | Out-Null } catch {}
+    }
+}
 
 # Add to user PATH if not present
 $UserEnvKey = "HKCU:\Environment"
@@ -91,8 +122,9 @@ if ($InstallDir -notin @($CurrentPath.Split(';') | ForEach-Object { $_.Trim().Tr
     Write-Host "Added $InstallDir to user PATH."
 }
 
-# Launch the installed app
-$TargetExe = Join-Path $InstallDir "cronqw.exe"
+# Launch via CronqLauncher.exe when present so the launch-token handshake runs.
+$LauncherExe = Join-Path $InstallDir "CronqLauncher.exe"
+$TargetExe = if (Test-Path $LauncherExe) { $LauncherExe } else { Join-Path $InstallDir "cronqw.exe" }
 Write-Host "Launching Cronq..."
 Start-Process -FilePath $TargetExe
 

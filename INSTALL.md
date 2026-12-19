@@ -1,147 +1,118 @@
-# Cronq Quick Install Guide (Windows 10 / 11 x64)
+# Cronq v1.2.1 — Install, Update & Key Activation Guide (Windows 10/11 x64)
 
-Short, copy-paste installation guide with multiple variations so anyone can install, run, modify, or rebuild Cronq in minutes.
+**Author:** SriramGandhiS · **Keys & Support:** `iamramm8@gmail.com` · **Releases:** https://github.com/SriramGandhiS/cronqai/releases/latest
 
-For architecture diagrams, screenshots, UI elements, hotkeys, and features see [README.md](./README.md). For agent lessons & bug-fix invariants see [AGENT.md](./AGENT.md).
-
----
-
-## Requirements
-
-- **OS:** Windows 10 (build 19041 / 2004+) or Windows 11 (x64)
-- **Git** (`git`)
-- **CMake 3.20+** (`cmake`)
-- **Visual Studio 2022** or **Visual Studio 2022 Build Tools** (Desktop development with C++ workload)
-- **WebView2 Runtime** (pre-installed on Windows 11; on Windows 10, install the Microsoft Edge WebView2 Evergreen Runtime)
-- **Python 3** (optional, required only if running `ctest` parity and guard checks)
+> **Important (v1.2.1+):** Cronq now launches exclusively through **`CronqLauncher.exe`**. Direct launches of `cronqw.exe` redirect automatically to the Launcher. Every new user must enter a valid **`CRONQ-XXXX-XXXX-XXXX`** license key (14-day UTC trial with 24-hour offline grace) unless their device HWID is whitelisted by the admin.
 
 ---
 
-## Option 1: CMD Quick Install (Copy-Paste)
+## 1. New Installation (Recommended — Zero Build Needed)
 
-### 1A. Fresh Install from Scratch (Command Prompt)
-
-Open `cmd.exe` in the folder where you want the source code and run:
-
-```cmd
-git clone https://github.com/SriramGandhiS/cronqai.git
-cd cronqai
-cmake -S windows -B windows\build -A x64
-cmake --build windows\build --config Release -j
-powershell -NoProfile -ExecutionPolicy Bypass -File windows\installer\install.ps1
-```
-
-### 1B. CMD Install Using `vcvars64.bat` + Ninja (If Configured with Ninja)
-
-```cmd
-git clone https://github.com/SriramGandhiS/cronqai.git
-cd cronqai
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-cmake -S windows -B windows\build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build windows\build
-powershell -NoProfile -ExecutionPolicy Bypass -File windows\installer\install.ps1
-```
-
-> If you have Visual Studio Community/Pro instead of Build Tools, replace `BuildTools` with `Community` or `Professional` in the `vcvars64.bat` path.
-
-### 1C. Fast Rebuild & Redeploy After Any Edit (Already Cloned, CMD)
-
-Run this inside the repo root whenever you change C++, CSS, JS, or HTML files:
-
-```cmd
-cmake --build windows\build --config Release -j && powershell -NoProfile -ExecutionPolicy Bypass -File windows\installer\install.ps1
-```
-
-Or if your `windows\build` directory uses Ninja:
-
-```cmd
-cmd /c "\"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat\" && cmake --build windows\build" && powershell -NoProfile -ExecutionPolicy Bypass -File windows\installer\install.ps1
-```
+### Full Install (Admin · UIAccess + Optional `CronqSvc`)
+1. Download **`cronq-win64.zip`** from https://github.com/SriramGandhiS/cronqai/releases/latest.
+2. Extract the entire zip into a folder (for example `C:\Users\<You>\Downloads\cronq-win64`).
+3. Right-click **`CronqLauncher.exe`** → **Run as administrator** (accept the UAC prompt).
+4. In **Setup & Launch**:
+   - Click **`INSTALL CRONQ NOW`** (installs binaries to `C:\Program Files\Cronq\`, sets up WebView2 if missing, signs UIAccess binaries, and updates shortcuts to `CronqLauncher.exe`).
+   - Auto-start is **OFF by default** (`CronqSvc` stays `Manual`). Enable **Auto-Start on Windows Boot** only if you want it running on startup.
+5. Under **License & Access**, type your **`CRONQ-XXXX-XXXX-XXXX`** key and click **`ACTIVATE / UNLOCK`**.
+   - Need a key? Click **Copy HWID** in the **System** tab and send it to **`iamramm8@gmail.com`**.
+6. Click **`LAUNCH CRONQ`**. The Launcher hands off a one-time `--launch-token`, spawns the overlay, and closes itself completely.
 
 ---
 
-## Option 2: PowerShell Quick Install
+## 2. Update an Existing Installation
 
-Open PowerShell and paste:
+### Option A — Inside Cronq Launcher (Automatic, Recommended)
+1. Open **`C:\Program Files\Cronq\CronqLauncher.exe`**.
+2. Wait ~2 seconds for the update check against `manifest.json`.
+3. When the orange **`UPDATE & RESTART`** banner appears at the top, click it.
+   - Downloads the matching zip (`cronq-win64.zip` or `cronq-portable-win64.zip`), verifies SHA-256, backs up the old files, replaces binaries safely (preserving `config.ini`, `dx_targets.txt`, and `license.dat`), rolls back automatically if anything fails, cleans temp files, and restarts the Launcher.
+
+### Option B — Manual Update in Admin PowerShell 5.1 (From Extracted Zip or Build `dist\`)
+```powershell
+Stop-Service CronqSvc -Force -ErrorAction SilentlyContinue
+& "C:\Program Files\Cronq\cronq.exe" kill 2>$null
+Start-Sleep 2
+Copy-Item "path\to\cronqw_uia.exe" "C:\Program Files\Cronq\cronqw.exe" -Force
+Copy-Item "path\to\cronq.exe","path\to\cronqsvc.exe","path\to\cronq_dx_hook.dll","path\to\CronqLauncher.exe" "C:\Program Files\Cronq\" -Force
+Copy-Item "path\to\ui\*" "C:\Program Files\Cronq\ui\" -Recurse -Force
+sc.exe config CronqSvc start= demand
+Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Cronq" -ErrorAction SilentlyContinue
+```
+
+*(Note: in PowerShell 5.1 use `;` between commands, never `&&`.)*
+
+---
+
+## 3. Portable / College PC Mode (No-Admin · USB / Any Drive)
+
+1. Download **`cronq-portable-win64.zip`** from https://github.com/SriramGandhiS/cronqai/releases/latest.
+2. Extract to any writable folder (USB drive, `D:\CronqPortable`, etc.). Keep **`portable.flag`** beside **`CronqLauncher.exe`**.
+3. Run **`CronqLauncher.exe`** normally — **zero UAC prompts**, no `CronqSvc`, no Registry writes, and all settings/logs/keys stay inside **`.\data\`**.
+4. DX11 Hook Mode defaults to **`Off`** in Portable Mode.
+5. Enter your **`CRONQ-XXXX-XXXX-XXXX`** key (or override code) → click **`LAUNCH CRONQ`**.
+
+---
+
+## 4. Launcher Settings Overview
+
+| Setting | Default | What It Does |
+| --- | --- | --- |
+| **Auto-Start on Windows Boot** | `OFF` | Switches `CronqSvc` between `Manual` (`DEMAND_START`) and `Automatic` (hidden in Portable Mode). |
+| **Auto-Launch After Checks** | `OFF` | Rockstar-style 2-second countdown with **Cancel** after checks pass, then launches & exits. |
+| **Update Channel** | `Stable` | Switch between published releases (`Stable`) and prereleases (`Beta`). |
+| **DX11 Hook Mode** | `Auto` (`Off` Portable) | Toggles `dx_targets.txt` exclusive-fullscreen hooking. |
+| **Backup & Restore Config** | — | Saves/restores `config.ini` + `dx_targets.txt` as `.cronqbak` (validates INI & handles CRLF). |
+| **Clean Cache & Logs** | — | Clears old logs, snaps, `.old`/`.dmp`, and `%TEMP%\cronq*` without touching `config.ini` or `license.dat`. |
+| **Safe Exit (Stop Service)** | — | Clears active session, stops `cronqw.exe`, and stops `CronqSvc`. |
+
+---
+
+## 5. Build from Source (Developers)
+
+**Requirements:** Windows 10 (build 19041+) or Windows 11 x64, Git, CMake 3.20+, Visual Studio 2022/2026 Build Tools (C++ workload), Python 3 (optional for parity tests).
 
 ```powershell
 git clone https://github.com/SriramGandhiS/cronqai.git
 Set-Location cronqai
-cmake -S windows -B windows/build -A x64
-cmake --build windows/build --config Release -j
-powershell -NoProfile -ExecutionPolicy Bypass -File windows/installer/install.ps1
+cmake -S windows -B windows/build -A x64 -DCRONQ_UIACCESS=ON -DCRONQ_WEBVIEW2=ON
+cmake --build windows/build --config Release
+ctest --test-dir windows/build -C Release --output-on-failure
 ```
 
----
-
-## Option 3: Portable Run (No Install)
-
-Build without installing into `%LOCALAPPDATA%`:
-
-```cmd
-git clone https://github.com/SriramGandhiS/cronqai.git
-cd cronqai
-cmake -S windows -B windows\build -A x64
-cmake --build windows\build --config Release -j
-```
-
-Launch directly:
-
-- Visual Studio build output: `windows\build\Release\cronqw.exe --supervise --show`
-- Ninja build output: `windows\build\cronqw.exe --supervise --show`
-
-Check status from another terminal:
-
-```cmd
-windows\build\Release\cronq.exe status
-```
-
----
-
-## Option 4: Create Distribution Bundle / Setup `.exe`
-
-Package binaries (`cronq.exe`, `cronqw.exe`, `WebView2Loader.dll`, `ui/`) into `windows\dist\`:
+Stage both distribution zips (`windows\cronq-win64.zip` and `windows\cronq-portable-win64.zip`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/installer/make-dist.ps1
 ```
 
-To compile a standalone per-user Windows installer (`windows\dist\cronq-setup-<version>.exe`), install **Inno Setup** and compile `windows\installer\cronq.iss`.
+---
+
+## 6. Troubleshooting & Common Error Fixes
+
+| Symptom / Error | Cause | Fix |
+| --- | --- | --- |
+| **`Locked (network_error)` / `HTTP 404`** | Cannot reach `manifest.json` or no release uploaded yet. | Check internet connection and click **Retry**; if you host a fork, ensure `manifest.json` is uploaded to the latest GitHub Release. |
+| **`Locked (need_key)` / `expired` / `revoked`** | Key missing, invalid, revoked, or 14-day trial ended. | Enter a valid `CRONQ-XXXX-XXXX-XXXX` key, or click **Copy HWID** and email `iamramm8@gmail.com`. |
+| **`Locked (clock_error)`** | PC clock rolled backward while offline. | Restore automatic UTC date/time in Windows Settings or reconnect to the internet. |
+| **`'Copy' ... token '&&' is not valid`** | CMD syntax pasted into PowerShell 5.1. | Use `;` instead of `&&`, or run inside Command Prompt (`cmd.exe`). |
+| **`Access is denied` replacing `cronqw.exe`** | `CronqSvc` or `cronqw.exe` is still running (`HardenProcessDacl()` protects against unprivileged kills). | Click **Safe Exit (Stop Service)** in the Launcher, or run `Stop-Service CronqSvc -Force` + `cronq.exe kill` in Admin PowerShell. |
+| **Direct click on `cronqw.exe` opens Launcher** | Expected behavior — direct execution without `--launch-token` is blocked. | Always open Cronq via **`CronqLauncher.exe`** (desktop shortcut updated automatically during install/repair). |
+| **Missing `WebView2Loader.dll`** | Zip was run without extracting all files. | Extract the entire zip into a folder first — never run `CronqLauncher.exe` from inside the zip viewer. |
 
 ---
 
-## Verify Installation
+## 7. Uninstall
 
-Open a new terminal (if installed to `%LOCALAPPDATA%\Programs\Cronq`):
-
-```cmd
-cronq status
-cronq show
-cronq reset
-```
-
-Or launch **Cronq** from the Start Menu, then press `Alt+C` or `Shift+C` to toggle the overlay.
-
----
-
-## Uninstall
-
-Keep user config, logins, and WebView2 profile in AppData:
+Keep config and license data:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/installer/uninstall.ps1
 ```
 
-Remove everything including AppData settings, logs, and WebView2 profile (`Pictures\cronq` screenshots are preserved):
+Remove binaries and AppData settings/logs:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File windows/installer/uninstall.ps1 -Purge
 ```
-
-## Run Tests Before Deploying
-
-```cmd
-ctest --test-dir windows\build --output-on-failure
-```
-
-(If multi-config Visual Studio generator is used, pass `-C Release` to `ctest`.)

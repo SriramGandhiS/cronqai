@@ -26,24 +26,28 @@ UninstallDisplayIcon={app}\cronqw.exe
 CloseApplications=no
 
 [Tasks]
-Name: "autostart"; Description: "Start Cronq automatically when I sign in"; GroupDescription: "Options:"; Flags: checkedonce
+Name: "autostart"; Description: "Start Cronq automatically when I sign in"; GroupDescription: "Options:"; Flags: unchecked
 Name: "addtopath"; Description: "Add Cronq to user PATH (enables 'cronq' in any terminal)"; GroupDescription: "Options:"; Flags: unchecked
 
 [Files]
 Source: "..\dist\cronq.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\cronqw.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\cronqw_uia.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\dist\cronqsvc.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\dist\cronq_dx_hook.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\dist\CronqLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\dist\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\ui\*"; DestDir: "{app}\ui"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\ui\*"; DestDir: "{app}\ui"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,*CronqAdmin*"
 
 [Icons]
-Name: "{userprograms}\Cronq"; Filename: "{app}\cronqw.exe"; Parameters: "--supervise --show"; WorkingDir: "{app}"
+Name: "{userprograms}\Cronq"; Filename: "{app}\CronqLauncher.exe"; WorkingDir: "{app}"
 
 [InstallDelete]
 ; The kill switch is native since 1.2; remove the old PowerShell helper on upgrade.
 Type: files; Name: "{app}\killswitch.ps1"
 
 [Run]
-Filename: "{app}\cronqw.exe"; Parameters: "--supervise --show"; Description: "Launch Cronq"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\CronqLauncher.exe"; Description: "Launch Cronq Launcher"; Flags: nowait postinstall skipifsilent
 
 [Registry]
 ; Autostart Run key
