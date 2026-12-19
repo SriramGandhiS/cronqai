@@ -40,7 +40,7 @@ jobs:
       - name: Configure
         run: cmake -S windows -B windows/build -A x64 -DCRONQ_UIACCESS=ON -DCRONQ_WEBVIEW2=ON
       - name: Build
-        run: cmake --build windows/build --config Release --target cronq cronqw cronqw_uia cronqsvc cronq_dx_hook CronqLauncher CronqLauncherPortable
+        run: cmake --build windows/build --config Release
       - name: Unit tests
         run: ctest --test-dir windows/build -C Release --output-on-failure
       - name: Installer script regression
