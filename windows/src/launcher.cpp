@@ -712,8 +712,123 @@ bool HttpGetToBuffer(const std::wstring& fullUrl, std::string* outBody, DWORD* o
     return ok;
 }
 
+bool CurlGetToBuffer(const std::wstring& fullUrl, std::string* outBody, DWORD* outStatus, std::string* outDateHeader) {
+    if (outBody) outBody->clear();
+    if (outStatus) *outStatus = 0;
+    if (outDateHeader) outDateHeader->clear();
+    wchar_t sysDir[MAX_PATH]{};
+    UINT sn = GetSystemDirectoryW(sysDir, MAX_PATH);
+    std::wstring curlExe = (sn > 0 ? std::wstring(sysDir) : L"C:\\Windows\\System32") + L"\\curl.exe";
+    if (!FileExists(curlExe)) return false;
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRead = nullptr, hWrite = nullptr;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return false;
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+    std::wstring cmd = L"\"" + curlExe + L"\" -sSL --connect-timeout 6 --max-time 15 -A CronqLauncher/1.2.1 -D - \"" + fullUrl + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = hWrite;
+    si.hStdError = hWrite;
+    PROCESS_INFORMATION pi{};
+    BOOL started = CreateProcessW(curlExe.c_str(), &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(hWrite);
+    if (!started) {
+        CloseHandle(hRead);
+        return false;
+    }
+
+    std::string raw;
+    char buf[4096];
+    DWORD readBytes = 0;
+    while (ReadFile(hRead, buf, sizeof(buf), &readBytes, nullptr) && readBytes > 0) {
+        raw.append(buf, readBytes);
+        if (raw.size() > 524288) break;
+    }
+    CloseHandle(hRead);
+    WaitForSingleObject(pi.hProcess, 16000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    // Parse final HTTP response block (skip intermediate 30x redirect headers).
+    size_t pos = 0;
+    size_t lastHeaderStart = std::string::npos;
+    size_t bodyStart = std::string::npos;
+    while (pos < raw.size()) {
+        if (raw.compare(pos, 5, "HTTP/") != 0) break;
+        size_t sep = raw.find("\r\n\r\n", pos);
+        size_t sepLen = 4;
+        if (sep == std::string::npos) {
+            sep = raw.find("\n\n", pos);
+            sepLen = 2;
+        }
+        if (sep == std::string::npos) break;
+        lastHeaderStart = pos;
+        bodyStart = sep + sepLen;
+        pos = bodyStart;
+    }
+    if (lastHeaderStart == std::string::npos || bodyStart == std::string::npos) return false;
+
+    std::string hdrs = raw.substr(lastHeaderStart, bodyStart - lastHeaderStart);
+    size_t sp = hdrs.find(' ');
+    DWORD status = (sp != std::string::npos) ? static_cast<DWORD>(strtoul(hdrs.c_str() + sp + 1, nullptr, 10)) : 0;
+    if (outStatus) *outStatus = status;
+
+    if (outDateHeader) {
+        size_t dp = hdrs.find("\r\nDate:");
+        size_t off = 7;
+        if (dp == std::string::npos) { dp = hdrs.find("\nDate:"); off = 6; }
+        if (dp == std::string::npos) { dp = hdrs.find("\r\ndate:"); off = 7; }
+        if (dp == std::string::npos) { dp = hdrs.find("\ndate:"); off = 6; }
+        if (dp != std::string::npos) {
+            size_t vs = dp + off;
+            while (vs < hdrs.size() && (hdrs[vs] == ' ' || hdrs[vs] == '\t')) ++vs;
+            size_t ve = hdrs.find_first_of("\r\n", vs);
+            *outDateHeader = (ve == std::string::npos) ? hdrs.substr(vs) : hdrs.substr(vs, ve - vs);
+        }
+    }
+    if (status == 200 && outBody) {
+        *outBody = raw.substr(bodyStart);
+        return !outBody->empty();
+    }
+    return false;
+}
+
+bool CurlDownloadFile(const std::wstring& fullUrl, const std::wstring& outFile, size_t* outBytes) {
+    wchar_t sysDir[MAX_PATH]{};
+    UINT sn = GetSystemDirectoryW(sysDir, MAX_PATH);
+    std::wstring curlExe = (sn > 0 ? std::wstring(sysDir) : L"C:\\Windows\\System32") + L"\\curl.exe";
+    if (!FileExists(curlExe)) return false;
+    std::wstring cmd = L"\"" + curlExe + L"\" -sSLf --connect-timeout 8 --max-time 90 -A CronqLauncher/1.2.1 -o \"" + outFile + L"\" \"" + fullUrl + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(curlExe.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 95000);
+    DWORD rc = 1;
+    GetExitCodeProcess(pi.hProcess, &rc);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (rc != 0) return false;
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(outFile.c_str(), GetFileExInfoStandard, &fad)) return false;
+    size_t sz = static_cast<size_t>((static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow);
+    if (outBytes) *outBytes = sz;
+    return sz > 0;
+}
+
 bool DownloadHttpsUrl(const std::wstring& fullUrl, const std::wstring& outFile, size_t* outBytes = nullptr) {
     if (outBytes) *outBytes = 0;
+    if (CurlDownloadFile(fullUrl, outFile, outBytes)) return true;
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
     wchar_t host[256]{}, path[2048]{}, extra[1024]{};
@@ -840,7 +955,14 @@ GitCommitInfo FetchLatestGitInfo() {
     const std::wstring manifestUrl = OBF_WSTR(L"https://github.com/SriramGandhiS/cronqai/releases/latest/download/manifest.json?t=") + std::to_wstring(tNow);
     std::string mBody, dateHdr;
     DWORD mStatus = 0;
-    bool gotManifest = HttpGetToBuffer(manifestUrl, &mBody, &mStatus, &dateHdr);
+    bool gotManifest = CurlGetToBuffer(manifestUrl, &mBody, &mStatus, &dateHdr);
+    if (!gotManifest && mStatus == 0) {
+        gotManifest = HttpGetToBuffer(manifestUrl, &mBody, &mStatus, &dateHdr);
+    }
+    if (!gotManifest && mStatus == 0) {
+        const std::wstring rawUrl = OBF_WSTR(L"https://raw.githubusercontent.com/SriramGandhiS/cronqai/main/windows/manifest.json?t=") + std::to_wstring(tNow);
+        gotManifest = HttpGetToBuffer(rawUrl, &mBody, &mStatus, &dateHdr);
+    }
     int64_t srvUtc = 0;
     if (!dateHdr.empty()) lg::ParseHttpDateUtc(dateHdr, &srvUtc);
     PostLog(L"[MANIFEST] GET manifest.json -> HTTP " + std::to_wstring(mStatus) +
