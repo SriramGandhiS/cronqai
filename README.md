@@ -2,7 +2,7 @@
 
 **Author:** [SriramGandhiS](https://github.com/SriramGandhiS)
 
-A lightweight Windows overlay launcher with automatic updates, instant key activation, and zero-background-process handoff.
+A Windows AI overlay with built-in ChatGPT & Claude that stays hidden from screen capture and recordings.
 
 ---
 
