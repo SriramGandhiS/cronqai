@@ -26,9 +26,9 @@ Get the latest release from [GitHub Releases](https://github.com/SriramGandhiS/c
 
 ## Screenshots
 
-| Launcher Home | Portable Mode (No-Admin) |
-| :---: | :---: |
-| ![Launcher Home](docs/screenshots/launcher-home.png) | ![Portable Mode](docs/screenshots/portable-mode.png) |
+| Cronq Overlay | Launcher Home | Portable Mode (No-Admin) |
+| :---: | :---: | :---: |
+| ![Cronq Overlay](docs/screenshots/cronq-overlay.jpg) | ![Launcher Home](docs/screenshots/launcher-home.png) | ![Portable Mode](docs/screenshots/portable-mode.png) |
 
 ---
 
