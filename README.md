@@ -8,19 +8,15 @@ A Windows AI overlay with built-in ChatGPT & Claude that stays hidden from scree
 
 ## Download
 
-- **Full Install (Personal PC — Admin):** `cronq-win64.zip`
-- **Portable (College / Shared PC — No Admin):** `cronq-portable-win64.zip`
-
 Get the latest release from [GitHub Releases](https://github.com/SriramGandhiS/cronqai/releases/latest) or run **`CronqLauncher.exe`** directly.
 
 ---
 
 ## Installation
 
-1. Download and extract **`cronq-win64.zip`** (or **`cronq-portable-win64.zip`** for No-Admin portable use).
-2. Run **`CronqLauncher.exe`**.
-3. Enter your **`CRONQ-XXXX-XXXX-XXXX`** license key and click **ACTIVATE / UNLOCK**.
-4. Click **LAUNCH CRONQ** (the launcher exits automatically once the overlay starts).
+1. Download and run **`CronqLauncher.exe`** (or extract `cronq-win64.zip`).
+2. Enter your **`CRONQ-XXXX-XXXX-XXXX`** license key and click **ACTIVATE / UNLOCK**.
+3. Click **LAUNCH CRONQ** (the launcher exits automatically once the overlay starts).
 
 ---
 
