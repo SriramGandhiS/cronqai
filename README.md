@@ -26,9 +26,9 @@ Get the latest release from [GitHub Releases](https://github.com/SriramGandhiS/c
 
 ## Screenshots
 
-| Cronq Overlay | Launcher Home | Portable Mode (No-Admin) |
+| Overlay Preview (Dual View) | Cronq Overlay | Cronq Launcher |
 | :---: | :---: | :---: |
-| ![Cronq Overlay](docs/screenshots/cronq-overlay.jpg) | ![Launcher Home](docs/screenshots/launcher-home.png) | ![Portable Mode](docs/screenshots/portable-mode.png) |
+| ![Overlay Merged](docs/screenshots/overlay-merged.jpg) | ![Cronq Overlay](docs/screenshots/overlay.jpg) | ![Cronq Launcher](docs/screenshots/launcher-home.png) |
 
 ---
 
