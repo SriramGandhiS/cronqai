@@ -26,9 +26,14 @@ Get the latest release from [GitHub Releases](https://github.com/SriramGandhiS/c
 
 ## Screenshots
 
-| Overlay Preview (Dual View) | Cronq Overlay | Cronq Launcher |
-| :---: | :---: | :---: |
-| ![Overlay Merged](docs/screenshots/overlay-merged.jpg) | ![Cronq Overlay](docs/screenshots/overlay.jpg) | ![Cronq Launcher](docs/screenshots/launcher-home.png) |
+### Overlay Preview (Dual View)
+![Overlay Merged](docs/screenshots/overlay-merged.jpg)
+
+### Cronq Overlay
+![Cronq Overlay](docs/screenshots/overlay.jpg)
+
+### Cronq Launcher
+![Cronq Launcher](docs/screenshots/launcher-home.png)
 
 ---
 
