@@ -37,6 +37,9 @@ Get the latest release from [GitHub Releases](https://github.com/SriramGandhiS/c
 
 ---
 
-## Access & Support
+## Access & Notice
 
-This project is shared within a private dev circle. For a license key or source code access, contact: **iamramm8@gmail.com**
+Cronq is a high-end, closed-circle project. Because of the nature of this software and the risk of misuse, access is strictly gated behind private license keys (`CRONQ-XXXX-XXXX-XXXX`).
+
+- **Temporary / Trial Access or Source Inquiries:** Email **iamramm8@gmail.com** to request a temporary key or discuss access.
+- **Suggestions & Bug Reports:** Please reach out via email before making changes or requesting features.
