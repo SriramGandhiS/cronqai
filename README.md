@@ -37,6 +37,6 @@ Get the latest release from [GitHub Releases](https://github.com/SriramGandhiS/c
 
 ---
 
-## Support
+## Access & Support
 
-Contact: **iamramm8@gmail.com**
+This project is shared within a private dev circle. For a license key or source code access, contact: **iamramm8@gmail.com**
