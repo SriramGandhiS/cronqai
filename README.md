@@ -15,8 +15,8 @@ Get the latest release from [GitHub Releases](https://github.com/SriramGandhiS/c
 ## Installation
 
 1. Download and run **`CronqLauncher.exe`** (or extract `cronq-win64.zip`).
-2. Enter your **`CRONQ-XXXX-XXXX-XXXX`** license key and click **ACTIVATE / UNLOCK**.
-3. Click **LAUNCH CRONQ** (the launcher exits automatically once the overlay starts).
+2. Enter your license key and click **Activate**.
+3. Click **LAUNCH CRONQ** to start the overlay.
 
 ---
 
