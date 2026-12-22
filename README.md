@@ -1,6 +1,6 @@
 # Cronq
 
-**Author:** [SriramGandhiS](https://github.com/SriramGandhiS)
+**Authors:** [SriramGandhiS](https://github.com/SriramGandhiS) & [rizz-architect](https://github.com/rizz-architect)
 
 A Windows AI overlay with built-in ChatGPT & Claude that stays hidden from screen capture and recordings.
 
